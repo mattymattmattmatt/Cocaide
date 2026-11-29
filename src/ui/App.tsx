@@ -350,10 +350,15 @@ export function App() {
   const beforeView = session && sessionBefore?.feature === session.id ? sessionBefore.view : null;
   // A plane, axis or point has no solid to preview: the feature's own datum, from the newest rebuild, is shown (and read out in its panel) with the part before it.
   const ownDatum = session ? view?.datums?.[session.id] : undefined;
-  const pickView = useMemo(
-    () => (beforeView && ownDatum && session ? { ...beforeView, datums: { ...beforeView.datums, [session.id]: ownDatum } } : beforeView),
-    [beforeView, ownDatum, session],
-  );
+  // A 3D sketch has none either: its own lines, from the newest rebuild, are shown while it is open.
+  const ownSketch = session ? view?.sketches?.find((k) => k.id === session.id && (k.lines3d?.length || k.points3d?.length)) : undefined;
+  const pickView = useMemo(() => {
+    if (!beforeView || !session) return beforeView;
+    let v = beforeView;
+    if (ownDatum) v = { ...v, datums: { ...v.datums, [session.id]: ownDatum } };
+    if (ownSketch) v = { ...v, sketches: [...(v.sketches ?? []).filter((k) => k.id !== session.id), ownSketch] };
+    return v;
+  }, [beforeView, ownDatum, ownSketch, session]);
   /** What the feature adds and removes, as last built; with its error when the newest preview failed. */
   const [effect, setEffect] = useState<{ feature: string; added: MeshData | null; removed: MeshData | null; error?: string } | null>(null);
   const lastGoodEffect = useRef<{ feature: string; added: MeshData | null; removed: MeshData | null } | null>(null);
@@ -433,6 +438,8 @@ export function App() {
   const latest = useRef(0);
   /** The rebuild shown now: what the selection's face indices refer to. */
   const shownView = useRef<RebuildView | null>(null);
+  /** Counted up when a document is opened: it rebuilds even when the text is what was open (its view was cleared). */
+  const [reopened, setReopened] = useState(0);
   /** The document the shown view was rebuilt from (rolled back, a drag shown live): what measuring asks the worker about. */
   const builtDoc = useRef<unknown>(null);
   // A part this browser remembers a view of opens at that view, not fitted.
@@ -646,7 +653,7 @@ export function App() {
       }
     }, preview || sessionMoved ? 20 : REBUILD_DELAY_MS);
     return () => clearTimeout(timer);
-  }, [viewDoc, kernel, sessionFeature]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [viewDoc, kernel, sessionFeature, reopened]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // In the drawing: project the rebuilt part for its views. The worker reuses its rebuild, and keeps each view's projection, so this is only what changed.
   const specs = useMemo(() => (shownDrawing ? viewSpecs(shownDrawing) : []), [shownDrawing]);
@@ -862,6 +869,10 @@ export function App() {
       return;
     }
     needsFit.current = true;
+    // The part that was open is not shown while the opened one rebuilds (it looked as if the wrong file had opened).
+    shownView.current = null;
+    setView(null);
+    setReopened((n) => n + 1);
     d.load(text);
     setSelectedFeature(null);
     setSketch(null);
@@ -2905,6 +2916,8 @@ export function App() {
   const [sketchStageEl, setSketchStageEl] = useState<HTMLDivElement | null>(null);
   /** The sketch view's own toggles: the part see-through, and the part cut away in front of the sketch plane. Each sketch starts with them off. */
   const [seeThrough, setSeeThrough] = useState(false);
+  /** In a sketch, the model's edges and vertices catch clicks and snaps (off: sketching over a busy part). */
+  const [modelSnaps, setModelSnaps] = useState(true);
   const [sectionAtSketch, setSectionAtSketch] = useState(false);
   useEffect(() => {
     setSeeThrough(false);
@@ -2973,6 +2986,16 @@ export function App() {
                 data-testid="sketch-see-through"
               >
                 <Icon name="seeThrough" />
+              </button>
+              <button
+                className="icon-only"
+                aria-pressed={modelSnaps}
+                onClick={() => setModelSnaps((v) => !v)}
+                aria-label="Model snaps"
+                title="Model snaps: the part's edges and vertices catch clicks and snaps while sketching. Off, only the sketch's own geometry does (sketching over a busy part)"
+                data-testid="tool-model-snaps"
+              >
+                <Icon name="filterEdges" />
               </button>
               <button
                 className="icon-only"
@@ -3696,6 +3719,7 @@ export function App() {
               </section>
               {sketch ? (
                 <SketchMode
+                  modelSnaps={modelSnaps}
                   key={sketch.id}
                   session={sketch}
                   model={sketchModel}

@@ -21,7 +21,7 @@ export type ToolbarEntry = { kind: "tool"; tool: ToolDef } | { kind: "menu"; men
  * become one dropdown where the first of them is.
  */
 export function toolbarGroups(tab: ToolTab | "pinned", tools: ToolDef[] = MODEL_TOOLS): ToolbarEntry[][] {
-  const mine = tools.filter((t) => t.tab === tab);
+  const mine = tools.filter((t) => t.tab === tab || (tab !== "pinned" && t.alsoOn?.includes(tab)));
   const order = TABS.find((t) => t.id === tab)?.groups ?? [];
   const listed = [...new Set(mine.map((t) => t.group ?? ""))];
   const rank = (g: string) => (order.includes(g) ? order.indexOf(g) : order.length + listed.indexOf(g));

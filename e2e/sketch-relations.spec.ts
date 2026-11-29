@@ -238,3 +238,36 @@ test("right-click acts on what was right-clicked, not on the selection before it
   await expect(page.locator('[data-entity="l2"]')).toHaveCount(0);
   await expect(page.locator('[data-entity="l1"]')).toHaveCount(1);
 });
+
+test("the origin under a line's end picks the point (point-to-point relations), two level points dimension horizontally, and Model snaps toggles", async ({ page }) => {
+  // A line from the origin, and another whose end is level with the origin.
+  await page.getByTestId("tool-line").click();
+  await sketchClick(page, 0, 0);
+  await sketchClick(page, 0, 30);
+  await page.keyboard.press("Escape");
+  await sketchClick(page, 40, 30);
+  await sketchClick(page, 40, 10);
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Escape");
+  await page.getByTestId("tool-select").click();
+  // The origin, where l1 starts: the point, not the line; with the other line's lower end, Horizontal (points) is offered.
+  await sketchClick(page, 0, 0);
+  await page.keyboard.down("Control");
+  await sketchClick(page, 40, 10);
+  await page.keyboard.up("Control");
+  await expect(page.getByTestId("c-horizontal-points")).toBeVisible();
+  await page.getByTestId("c-horizontal-points").click();
+  await expect(page.getByTestId("constraint-list")).toContainText("horizontal");
+  // Smart Dimension between the two level points: a horizontal distance, wherever it goes.
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("d");
+  await sketchClick(page, 0, 0);
+  await sketchClick(page, 40, 0);
+  await expect(page.getByTestId("modify-value")).toBeVisible();
+  await expect(page.getByTestId("modify-c-distance-x")).toHaveAttribute("aria-checked", "true");
+  await page.keyboard.press("Escape");
+  // Model snaps: on, and off with a click.
+  await expect(page.getByTestId("tool-model-snaps")).toHaveAttribute("aria-pressed", "true");
+  await page.getByTestId("tool-model-snaps").click();
+  await expect(page.getByTestId("tool-model-snaps")).toHaveAttribute("aria-pressed", "false");
+});

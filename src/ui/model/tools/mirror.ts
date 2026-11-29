@@ -31,6 +31,7 @@ export const tools: ToolDef[] = [
     label: "Mirror",
     icon: "mirror",
     tab: "features",
+    alsoOn: ["weldments"],
     group: "pattern",
     title: "Mirror the selected feature about the flat face or plane selected (else the part's middle), or the clicked body beside itself",
     testId: "tool-mirror",

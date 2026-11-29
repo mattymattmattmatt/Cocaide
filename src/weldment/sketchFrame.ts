@@ -222,7 +222,11 @@ export function addSketchMembers(doc: RawDocument, spec: SketchMembersSpec): Ske
     if (line.id !== undefined && (!/^[A-Za-z_][A-Za-z0-9_-]*$/.test(line.id) || next.features.some((f) => f.id === line.id))) {
       return { ok: false, error: `${line.entity}: "${line.id}" ${next.features.some((f) => f.id === line.id) ? "is taken by another feature" : "is not an id (letters, digits, _ and -)"}` };
     }
-    const id = line.id ?? freeId(next, `${memberKind(ends[0], ends[1])}_1`, true);
+    // Named for what it is: a purlin section is a purlin (or a girt, upright walls aside, it is the same section), else by how it runs.
+    const family = String(((next.profiles as Record<string, { name?: string }> | undefined)?.[spec.profile]?.name ?? spec.profile)).toLowerCase();
+    const kind = memberKind(ends[0], ends[1]);
+    const role = /purlin/.test(family) && kind === "rail" ? "purlin" : kind;
+    const id = line.id ?? freeId(next, `${role}_1`, true);
     const align = align0;
     const problem = run({
       type: "addFeature",

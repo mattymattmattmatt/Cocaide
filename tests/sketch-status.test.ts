@@ -211,6 +211,9 @@ describe("Smart Dimension: what the picks and the drop call for", () => {
     expect(dropKind([0, 0], [10, 5], [5, 20])).toBe("c-distance-x");
     expect(dropKind([0, 0], [10, 5], [20, 2])).toBe("c-distance-y");
     expect(dropKind([0, 0], [10, 5], [20, 20])).toBe("c-distance");
+    // Two level points measure horizontally, two plumb ones vertically, even dropped on their own line.
+    expect(dropKind([0, 0], [24000, 0], [24000, 0])).toBe("c-distance-x");
+    expect(dropKind([0, 0], [0, 50], [0, 50])).toBe("c-distance-y");
     const es = [line("l1", [0, 0], [10, 5])];
     const picks = [
       { kind: "point" as const, ref: "l1.start" },

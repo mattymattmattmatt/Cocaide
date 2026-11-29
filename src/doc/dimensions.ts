@@ -92,6 +92,24 @@ export function symbolEntries(doc: unknown): Map<string, SymbolEntry> {
   return entries;
 }
 
+/**
+ * The numbers of each member's section, by "<member>.<key>" (the profile's keys: d, bf, tf … for a UB, b and t for an
+ * SHS), as its profile lists them for its size. A member whose profile or size is an expression or unknown has none.
+ */
+export function memberSections(doc: unknown): Record<string, number> {
+  const out: Record<string, number> = {};
+  if (!isObject(doc) || !isObject(doc.profiles) || !Array.isArray(doc.features)) return out;
+  for (const f of doc.features) {
+    if (!isObject(f) || f.op !== "member" || typeof f.id !== "string" || typeof f.profile !== "string" || typeof f.size !== "string") continue;
+    const p = (doc.profiles as Record<string, unknown>)[f.profile];
+    const sizes = isObject(p) && Array.isArray(p.sizes) ? p.sizes : [];
+    const size = sizes.find((x) => isObject(x) && x.designation === f.size) as Record<string, unknown> | undefined;
+    if (!size || !isObject(size.values)) continue;
+    for (const [k, v] of Object.entries(size.values)) if (typeof v === "number" && Number.isFinite(v)) out[`${f.id}.${k}`] = v;
+  }
+  return out;
+}
+
 /** Works out every name: each expression against the others, refusing cycles. */
 export function documentSymbols(doc: unknown): SymbolTable {
   const entries = symbolEntries(doc);
@@ -122,6 +140,8 @@ export function documentSymbols(doc: unknown): SymbolTable {
     if (typeof v === "number") values[name] = v;
     else if (v) problems[name] = v.error;
   }
+  // Each member's section, by its profile's own keys: =rail_1.d is the rafter's depth (a purlin sat on it).
+  for (const [name, v] of Object.entries(memberSections(doc))) if (!(name in values) && !(name in problems)) values[name] = v;
   const lookup: Lookup = (name) => (Object.prototype.hasOwnProperty.call(values, name) ? values[name] : problems[name] ? { error: `${name} can't be worked out: ${problems[name]}` } : undefined);
   return { values, problems, entries, lookup };
 }

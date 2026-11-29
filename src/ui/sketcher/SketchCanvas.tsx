@@ -112,6 +112,8 @@ interface Props {
   options?: ToolOptions;
   construction: boolean;
   snapToGrid: boolean;
+  /** False: the model's edges and vertices (and other sketches) neither catch clicks nor snap (sketching over a busy part). */
+  modelSnaps?: boolean;
   selection: SketchItem[];
   onSelect(items: SketchItem[]): void;
   /** A drawn shape: its entities, the relations that hold its shape, and those its clicks inferred (coincident with what they snapped to, level, on a line). */
@@ -261,13 +263,14 @@ export function SketchCanvas(props: Props) {
    * those lying in the plane and those picked. The rest are hit in 3D.
    */
   const planeEnts = useMemo(() => {
+    if (props.modelSnaps === false) return [];
     const picked = new Set(chosenKey.split("|"));
     // A round face's axis is hit in 3D (on its face), and on the plane once picked.
     const axes = model.axes.filter((m) => m.entity && picked.has(m.id)).map((m) => m.entity!);
     if (!turned) return [...modelEnts.filter((e) => othersShown || !isSketchStandIn(e.id)), ...axes];
     const keep = (m: ModelEdge) => !!m.entity && (m.inPlane || picked.has(m.id));
     return [...model.edges.filter(keep), ...(othersShown ? model.others.filter(keep) : [])].map((m) => m.entity!).concat(axes);
-  }, [modelEnts, model, turned, othersShown, chosenKey]);
+  }, [modelEnts, model, turned, othersShown, chosenKey, props.modelSnaps]);
 
   /** The canvas's own pixels of a client point. */
   const localOf = (clientX: number, clientY: number): Vec2 => {
@@ -290,7 +293,7 @@ export function SketchCanvas(props: Props) {
 
   /** What the pointer is on in the 3D view, when the view is turned (facing the plane, everything is hit flat on it). */
   const updateScene = (clientX: number, clientY: number) => {
-    if (!turned || !cam || edgeOn || !view3d) {
+    if (!turned || !cam || edgeOn || !view3d || props.modelSnaps === false) {
       scene.current = null;
       return;
     }
@@ -425,7 +428,8 @@ export function SketchCanvas(props: Props) {
       gesture.current = { kind: "drag", handle: handle.ref, from: handle.point, moved: false, item, additive };
       return;
     }
-    if (ent && !ent.ref && !(handle && handle.ref !== "origin")) {
+    // On the origin (the line's end there): a click that picks the point, not a drag of the line.
+    if (ent && !ent.ref && !handle) {
       gesture.current = { kind: "drag", handle: `${ent.id}.body`, from: p, moved: false, item: { kind: "entity", id: ent.id }, additive };
       return;
     }

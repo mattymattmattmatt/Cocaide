@@ -89,7 +89,8 @@ test("an empty sketch says so; a dimension that over-defines is offered as drive
   await page.getByTestId("finish-sketch").click();
   const sketch = ((await savedDocument(page)).features as { constraints: Record<string, unknown>[] }[])[0];
   expect(sketch.constraints[2]).toMatchObject({ type: "distance", entity: "l1", driven: true, value: 42 });
-  expect(sketch.constraints[3]).toMatchObject({ type: "distance", value: 42 });
+  // Two level points: a horizontal distance (it holds what an aligned one would, and no circle of freedom with it).
+  expect(sketch.constraints[3]).toMatchObject({ type: "distanceX", value: 42 });
   expect(sketch.constraints[3].driven).toBeUndefined();
 });
 

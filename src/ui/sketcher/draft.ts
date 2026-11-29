@@ -568,6 +568,10 @@ function arcLengthOffer(arc: Extract<SketchEntity, { type: "arc" }>): Suggestion
 export function dropKind(p: Vec2, q: Vec2, at: Vec2): "c-distance" | "c-distance-x" | "c-distance-y" {
   const [x0, x1] = [Math.min(p[0], q[0]), Math.max(p[0], q[0])];
   const [y0, y1] = [Math.min(p[1], q[1]), Math.max(p[1], q[1])];
+  // Two level points measure horizontally, two plumb ones vertically, wherever it goes (aligned is the same length, but
+  // holds less: with one end free it leaves that end a circle to move on).
+  if (y1 - y0 <= 1e-9 && x1 - x0 > 1e-9) return "c-distance-x";
+  if (x1 - x0 <= 1e-9 && y1 - y0 > 1e-9) return "c-distance-y";
   const inX = at[0] >= x0 && at[0] <= x1;
   const inY = at[1] >= y0 && at[1] <= y1;
   if (inX && !inY && x1 - x0 > 1e-9) return "c-distance-x";

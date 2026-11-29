@@ -159,6 +159,8 @@ export interface ToolDef {
   icon: IconName;
   /** The CommandManager tab it sits on; "pinned" sits left of the tabs, always shown (Sketch). */
   tab: ToolTab | "pinned";
+  /** Other tabs it also sits on (Pattern and Mirror on Weldments, beside the members they repeat). */
+  alsoOn?: ToolTab[];
   /** Tools of one group sit together on their tab; groups are ordered by TABS (src/ui/model/tabs.ts). */
   group?: string;
   /** Put it in this dropdown with the other tools that name the same menu id. */

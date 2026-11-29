@@ -3,6 +3,8 @@
 // there is a draft-level undo stack too.
 
 import { scaleForFirstDimension } from "./firstDimension";
+/** The right edge of the sketch's canvas on the screen: a box near it opens to its left, not under the side panel. */
+const canvasRight = () => document.querySelector("[data-testid=sketch-canvas]")?.getBoundingClientRect().right ?? window.innerWidth;
 import { SidePanel } from "../SidePanel";
 import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
@@ -65,6 +67,8 @@ export interface DimensionChange {
 }
 
 interface Props {
+  /** The model's edges and vertices catch clicks and snaps (off: sketching over a busy part); the view's sketch buttons toggle it. */
+  modelSnaps?: boolean;
   session: SketchSession;
   /**
    * The model as this sketch sees it: the part before the sketch (when it is
@@ -119,7 +123,7 @@ const MODES: [Tool, string, string, IconName][] = [
   ["convert", "Convert", "sketch.convert", "convertEntities"],
 ];
 
-export function SketchMode({ session, model, onFinish, onCancel, onAsk, applyRef, onInsertDxf, onExportDxf, insertRef, view3d }: Props) {
+export function SketchMode({ session, model, onFinish, onCancel, onAsk, applyRef, onInsertDxf, onExportDxf, insertRef, view3d, modelSnaps = true }: Props) {
   const [past, setPast] = useState<DraftState[]>([]);
   const [future, setFuture] = useState<DraftState[]>([]);
   const [draft, setDraft] = useState<DraftState>(() => ({ entities: session.entities, constraints: session.isNew ? session.constraints : withOldNames(session.constraints) }));
@@ -1175,6 +1179,7 @@ export function SketchMode({ session, model, onFinish, onCancel, onAsk, applyRef
           options={toolOptions}
           construction={construction}
           snapToGrid={snapToGrid}
+          modelSnaps={modelSnaps}
           selection={selection}
           onSelect={(items) => {
             setSelection(items);
@@ -1857,7 +1862,7 @@ function ModifyBox({
   const evaluated = driven ? null : shownValue(text, params, unit);
   const label = existing ? RELATION[existing.type].label : option?.label;
   return (
-    <Popup x={state.x + 12} y={state.y + 12} onClose={onClose} label="Modify" testId="modify-box">
+    <Popup x={Math.min(state.x + 12, canvasRight() - 280)} y={state.y + 12} onClose={onClose} label="Modify" testId="modify-box">
       {() => (
         <div className="modify-box" onContextMenu={(e) => e.preventDefault()}>
           <div className="modify-title">

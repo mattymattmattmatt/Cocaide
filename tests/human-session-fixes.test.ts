@@ -55,6 +55,21 @@ describe("a member moved off its line", () => {
   });
 });
 
+describe("a member's section in expressions", () => {
+  it("=<member>.<key> reads its profile's number for its size (a purlin offset by the rafter's depth)", async () => {
+    const { documentParameters } = await import("../src/doc/parameters");
+    const ub = standardLibrary().find((e) => e.name.startsWith("UB"))!;
+    const doc = {
+      version: 1, units: "mm", name: "s", profiles: { UB: { ...partCopy(ub), name: "UB" } },
+      features: [{ id: "rafter", op: "member", profile: "UB", size: "360UB44.7", from: [0, 0, 0], to: [1000, 0, 0] }],
+    };
+    const p = documentParameters(doc);
+    const size = ub.sizes.find((x) => x.designation === "360UB44.7")!;
+    expect(p["rafter.d"]).toBe((size.values as Record<string, number>).d);
+    expect(allErrors(validateDocument({ ...doc, features: [...doc.features, { id: "p", op: "member", profile: "UB", size: "360UB44.7", from: [0, 0, 500], to: [0, 1000, 500], offset: [0, "=rafter.d"] }] } as never))).toEqual([]);
+  });
+});
+
 describe("secondary framing on its own sketch", () => {
   let oc: OC;
   beforeAll(async () => {
