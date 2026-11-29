@@ -65,8 +65,8 @@ export const LINEAR_PATTERN_FIELDS: FieldSpec[] = [
     set: (on, f) => (on ? { direction2: secondDirection(f), spacing2: f.spacing, count2: 2 } : { direction2: null, along2: null, reverse2: null, spacing2: null, count2: null, ...firstRowSkips(f) }),
   },
   ...directionFields("2"),
-  { kind: "number", key: "spacing2", label: "Spacing 2", unit: "mm", min: 0, when: twoWay },
-  { kind: "number", key: "count2", label: "Count 2", min: 2, when: twoWay, set: (v, f) => countPatch(f, "count2", v) },
+  { kind: "number", key: "spacing2", label: "Spacing 2", unit: "mm", min: 0, when: twoWay, testId: "prop-spacing2" },
+  { kind: "number", key: "count2", label: "Count 2", min: 2, when: twoWay, testId: "prop-count2", set: (v, f) => countPatch(f, "count2", v) },
   skipField((f) => patternRows(f)),
 ];
 

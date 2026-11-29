@@ -11,12 +11,12 @@ import { seedsOf, seedsPatch, skipPatch, type InstanceRow } from "./instances";
 type Raw = Record<string, unknown>;
 
 /** The features to repeat, ticked among the earlier ones a pattern can repeat. */
-export function seedsField(testId: string, label = "Features"): FieldSpec {
+export function seedsField(testId: string, label = "Features", ops: string[] = PATTERNABLE): FieldSpec {
   return {
     kind: "features",
     key: "features",
     label,
-    ops: PATTERNABLE,
+    ops,
     testId,
     hint: "Each ticked feature is repeated the same way",
     get: (f) => seedsOf(f),

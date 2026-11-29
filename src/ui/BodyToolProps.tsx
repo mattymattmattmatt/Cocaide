@@ -2,6 +2,7 @@
 // delete/keep. Each field is one updateFeature; naming a new body is a
 // renameBody, so whatever names it follows.
 
+import { PATTERNABLE } from "./model/tools/pattern";
 import { DERIVED_SUFFIX, type Vec3 } from "../doc/types";
 import { DirectionInput, Field, NumberInput, Select, TextInput, Vec3Input } from "./fields";
 import { FeatureForm } from "./props/FeatureForm";
@@ -81,7 +82,7 @@ export function MirrorProps({ f, bodies, update, rename, seeds, form }: ToolProp
           </label>
         </>
       ) : (
-        <FeatureForm fields={[seedsField("prop-mirror-features")]} {...form} update={(patch) => form.update({ ...patch, newBody: null })} />
+        <FeatureForm fields={[seedsField("prop-mirror-features", "Features", [...PATTERNABLE, "linearPattern", "circularPattern"])]} {...form} update={(patch) => form.update({ ...patch, newBody: null })} />
       )}
       <PlaneFields form={form} testId="prop-mirror-plane" />
       {made && <NewBodyName name={made} rename={rename} testId="prop-mirror-name" />}

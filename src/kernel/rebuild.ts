@@ -8,7 +8,7 @@
 
 import type { TopoDS_Shape } from "replicad-opencascadejs";
 import type { ThreadSpec } from "../features/hole/standards";
-import { seedIds, DEFAULT_BODY, DERIVED_SUFFIX, type JointFeature, type Material, type MemberFeature, type PlaneSpec, type SketchEntity, type SketchFeature, type Vec3 } from "../doc/types";
+import { seedIds, type LinearPatternFeature, type CircularPatternFeature, DEFAULT_BODY, DERIVED_SUFFIX, type JointFeature, type Material, type MemberFeature, type PlaneSpec, type SketchEntity, type SketchFeature, type Vec3 } from "../doc/types";
 import { resolveNodeLink } from "../weldment/sketchNodes";
 import { expressionFields, isConstruction, isReference } from "../doc/sketch";
 import { validateDocument } from "../doc/validate";
@@ -763,13 +763,25 @@ function rebuildTraced(input: unknown, oc: OC, opts: RebuildOptions, trace: Prov
               copyHoles(raw.merge ? new Map(listed.map(([n]) => [n, n])) : copies);
             });
           } else {
-            const seeds = seedIds(raw).map((id) => [id, seedOf(id, "mirror")] as const);
+            // A linear or circular pattern among the seeds: its copies are mirrored (each of its seeds at each of its
+            // places, then mirrored), so the far side of a symmetric part gets the pattern too.
+            const patternOf = (id: string) => v.features.find((vf) => vf.feature?.id === id && (vf.feature.op === "linearPattern" || vf.feature.op === "circularPattern"))?.feature as LinearPatternFeature | CircularPatternFeature | undefined;
+            const ids = seedIds(raw);
+            const seeds = ids.filter((id) => !patternOf(id)).map((id) => [id, seedOf(id, "mirror")] as const);
+            const patterns = ids.flatMap((id) => {
+              const pf = patternOf(id);
+              return pf ? [{ id, pf, seeds: seedIds(pf).map((sid) => [sid, seedOf(sid, "mirror")] as const) }] : [];
+            });
             if (bodies.size === 0) throw new OpError("nothing to mirror onto: there is no solid before this feature");
             scoped((s) => {
               const t = mirrorTrsf(oc, s, plane);
               const changed = new Map<string, TopoDS_Shape>();
               for (const [id, seed] of seeds) {
-                repeat(s, [{ label: seeds.length > 1 ? `the mirror of ${id}` : "the mirror", trsf: t }], seed, () => raw.newBody ?? `${seed.newBody}${DERIVED_SUFFIX.mirror}`, "mirror", changed);
+                repeat(s, [{ label: ids.length > 1 ? `the mirror of ${id}` : "the mirror", trsf: t }], seed, () => (ids.length === 1 && raw.newBody) || `${seed.newBody}${DERIVED_SUFFIX.mirror}`, "mirror", changed);
+              }
+              for (const p of patterns) {
+                const instances = patternInstances(oc, s, ctx, p.pf).map((inst) => ({ ...inst, label: `the mirror of ${p.id}'s ${inst.label}`, trsf: s.track(t.Multiplied(inst.trsf)) }));
+                for (const [, seed] of p.seeds) repeat(s, instances, seed, (k) => `${seed.newBody}_${instances[k].n}${DERIVED_SUFFIX.mirror}`, "mirror", changed);
               }
               commit(changed);
             });

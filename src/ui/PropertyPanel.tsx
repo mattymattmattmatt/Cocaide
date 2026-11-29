@@ -436,7 +436,7 @@ function FeaturePanel({ doc, featureId, view, status: statusIn, session, selecti
             update={update}
             rename={rename}
             seeds={before
-              .filter((g) => ["extrude", "cut", "hole", "member"].includes(String(g.op)))
+              .filter((g) => ["extrude", "cut", "hole", "member", "linearPattern", "circularPattern"].includes(String(g.op)))
               .map((g) => ({ id: String(g.id), body: g.op === "member" ? String(g.newBody ?? g.id) : typeof g.newBody === "string" ? g.newBody : undefined }))}
             form={editorProps}
           />

@@ -111,3 +111,28 @@ describe("several picked in the tree", () => {
     void mirrorFeature;
   });
 });
+
+describe("a mirror of a pattern", () => {
+  it("mirrors each of the pattern's copies (the far wall's bracing), as members in the cut list", async () => {
+    const oc2 = await loadOC();
+    const rnd = standardLibrary().find((e) => e.name.startsWith("RND"))!;
+    const doc = {
+      version: 1, units: "mm", name: "m", profiles: { RND: { ...partCopy(rnd), name: "RND" } },
+      features: [
+        { id: "a", op: "member", profile: "RND", size: "20 RND", from: [100, 0, 0], to: [100, 1000, 1000] },
+        { id: "p", op: "linearPattern", feature: "a", direction: [0, 1, 0], spacing: 3000, count: 2 },
+        { id: "mid", op: "plane", mode: "offset", refs: [{ datum: "Right" }], distance: 1000 },
+        { id: "m", op: "mirror", plane: { type: "ref", ref: { datum: "mid" } }, features: ["a", "p"] },
+      ],
+    } as unknown as RawDocument;
+    const b = rebuild(doc, oc2);
+    try {
+      expect(b.errors).toEqual([]);
+      expect(b.bodies.map((x) => x.name).sort()).toEqual(["a", "a_2", "a_2_mirror", "a_mirror"]);
+      const members = (b.measurements as unknown as { members: { id: string }[] }).members.map((x) => x.id).sort();
+      expect(members).toEqual(["a", "a_2", "a_2_mirror", "a_mirror"]);
+    } finally {
+      b.dispose();
+    }
+  }, 120_000);
+});

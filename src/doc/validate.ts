@@ -1847,11 +1847,12 @@ function validatePattern(
 
 /** A pattern's or mirror's seeds: `feature` (one) or `features` (several, different), each an earlier feature a pattern can repeat. */
 function seedList(raw: Record<string, unknown>, c: Checker, earlier: ReadonlyMap<string, string>, what: "pattern" | "mirror"): { feature: string } | { features: string[] } | null {
-  const repeats = what === "pattern" ? "a pattern repeats an extrude, cut, hole or member" : "a mirror repeats an extrude, cut, hole or member";
+  const repeats = what === "pattern" ? "a pattern repeats an extrude, cut, hole or member" : "a mirror repeats an extrude, cut, hole, member or linear or circular pattern";
+  const ok = (op: string | undefined) => patternable(op) || (what === "mirror" && (op === "linearPattern" || op === "circularPattern"));
   const one = (v: unknown, path: string): boolean => {
     if (typeof v !== "string") c.fail(path, `must be the id of an earlier extrude, cut, hole or member (got ${describe(v)})`);
     else if (!earlier.has(v)) c.fail(path, `"${v}" is not a feature before this one`);
-    else if (!patternable(earlier.get(v))) c.fail(path, `"${v}" is a ${earlier.get(v)}; ${repeats}`);
+    else if (!ok(earlier.get(v))) c.fail(path, `"${v}" is a ${earlier.get(v)}; ${repeats}`);
     else return true;
     return false;
   };
