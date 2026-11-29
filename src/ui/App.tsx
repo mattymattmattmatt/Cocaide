@@ -27,6 +27,7 @@ import { viewSpecs } from "../drafting/specs";
 import { bodyPart, bodyPartFile } from "../doc/bodyPart";
 import { apply, nextId, sketchEntityUsers, type Command, type RawDocument } from "../doc/commands";
 import { FILE_EXTENSION, formatDocument, parseDocumentText } from "../doc/format";
+import { evaluateWith, recordLookup } from "../doc/expr";
 import { documentParameters, resolvedDocument, restoreExpressions } from "../doc/parameters";
 import { rollbackAt, rollbackIndex, rollbackNext, rollbackPrevious, rolledBack } from "../doc/rollback";
 import { exportRefusal, mmPerPixel, photoOf } from "../doc/photo";
@@ -2094,6 +2095,8 @@ export function App() {
 
   // ------------------------------------------------------------ commands
 
+  /** The features picked in the tree (Ctrl- and Shift-clicks): a new folder takes them, a pattern repeats them all. */
+  const [treePicked, setTreePicked] = useState<string[]>([]);
   /**
    * What the model tools (src/ui/model/tools) read and do: the document, the
    * last rebuild, the selection, and the app's actions. Built on every render,
@@ -2101,7 +2104,7 @@ export function App() {
    */
   const toolCtx: ToolCtx = makeToolCtx(
     // Rolled back, the tools see the part as it is shown: the features above the bar (the latest sketch there, its bodies).
-    { doc, view, selection, selected, resolved: bar < features.length ? resolved.slice(0, bar) : resolved, features: bar < features.length ? features.slice(0, bar) : features, library, memory: sessionApi.memory },
+    { doc, view, selection, selected, picked: treePicked, resolved: bar < features.length ? resolved.slice(0, bar) : resolved, features: bar < features.length ? features.slice(0, bar) : features, library, memory: sessionApi.memory },
     {
       run,
       create,
@@ -2445,8 +2448,6 @@ export function App() {
   /** The What's wrong row shown (its feature lit in the tree, its ghost in the view). */
   const [shownProblem, setShownProblem] = useState<string | null>(null);
   const [treeRequest, setTreeRequest] = useState<TreeRequest | null>(null);
-  /** The features picked in the tree (Ctrl- and Shift-clicks): a new folder takes them. */
-  const [treePicked, setTreePicked] = useState<string[]>([]);
   /** The sketches a feature uses (hidden once used, unless shown). */
   const usedSketchIds = useMemo(() => usedSketches(features), [features]);
   /** Drawn whatever their eye says: a sketch selected in the tree, and the sketches of the feature open in a session. */
@@ -3054,7 +3055,11 @@ export function App() {
       segments: sketch3dSegments(resolved, at),
       onPlane: (plane) => setDraw({ plane }),
       onEnd: () => setDraw(anchor ? { anchor: null } : { feature: null }),
-      onPlace: ({ at: p, snap, link }) => {
+      evaluate: (expr: string) => {
+        const r = evaluateWith(expr, recordLookup(params));
+        return r.ok ? r.value : null;
+      },
+      onPlace: ({ at: p, snap, link, by }) => {
         const points = [...(raw.points ?? [])];
         const lines = [...(raw.lines ?? [])];
         const ids = [...points.map((q) => String(q.id)), ...lines.map((l) => l.id)];
@@ -3070,7 +3075,7 @@ export function App() {
         const id = nextSketch3dId(ids, "p");
         const base = anchor ? at.get(anchor)! : null;
         // On another sketch's point or line: it follows it; else measured from the last point (or where it is).
-        points.push(link ? { id, at: link } : base ? { id, from: anchor, by: p.map((x, k) => Math.round((x - base[k]) * 1e6) / 1e6 + 0) } : { id, at: p });
+        points.push(link ? { id, at: link } : base ? { id, from: anchor, by: by ?? p.map((x, k) => Math.round((x - base[k]) * 1e6) / 1e6 + 0) } : { id, at: p });
         if (anchor) lines.push({ id: nextSketch3dId([...ids, id], "l"), start: anchor, end: id });
         const problem = d.dispatch({ type: "updateFeature", id: raw.id, patch: { points, lines } });
         if (problem) return setNotice({ kind: "error", text: problem });

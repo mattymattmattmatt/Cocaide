@@ -9,7 +9,7 @@ import type { ToolCtx } from "./ToolContext";
 import { sketchOnFace } from "./tools/sketch";
 
 /** What App knows: the document, the rebuild, the selections, the library. */
-export type ToolState = Pick<ToolCtx, "doc" | "view" | "selection" | "selected" | "resolved" | "features" | "library"> & Partial<Pick<ToolCtx, "memory">>;
+export type ToolState = Pick<ToolCtx, "doc" | "view" | "selection" | "selected" | "resolved" | "features" | "library"> & Partial<Pick<ToolCtx, "memory" | "picked">>;
 
 /** What App does for a tool. */
 export type ToolActions = Pick<ToolCtx, "run" | "create" | "replace" | "notice" | "clearNotice" | "startSketch" | "setSelection" | "selectFeature" | "setRightTab" | "evaluate" | "files" | "draft" | "members" | "frameLayout" | "stair" | "wallFrame">;

@@ -320,7 +320,8 @@ const C_PURLIN: [number, number, number, number, number[]][] = [
 const Z_PURLIN: [number, number, number, number, number, number[]][] = [
   [100, 102, 53, 49, 12.5, [10, 12, 15, 19]], [150, 152, 65, 61, 16.5, [12, 15, 19, 24]], [200, 203, 79, 74, 15.5, [15, 19, 24]], [250, 254, 79, 74, 18.5, [19, 24]], [300, 300, 100, 93, 27.5, [24, 30]],
 ];
-const code = (d: number, t: number) => `${d / 100}${String(d % 100).padStart(2, "0")}${String(t).padStart(2, "0")}`;
+/** The code: depth, then thickness in tenths (C15019: 150 deep, 1.9 thick). */
+const code = (d: number, t: number) => `${d}${String(t).padStart(2, "0")}`;
 
 const MGP: [number, number][] = [[70, 35], [70, 45], [90, 35], [90, 45], [120, 35], [120, 45], [140, 35], [140, 45], [190, 35], [190, 45], [240, 35], [240, 45], [290, 45]];
 const HARDWOOD: [number, number][] = [[75, 50], [100, 50], [100, 75], [100, 100], [125, 75], [150, 50], [150, 75], [200, 50], [200, 75], [250, 50], [300, 50]];

@@ -45,11 +45,13 @@ export function placeSection(f: MemberFeature, def: ProfileDef): { ok: true; pla
   if (!r.ok) return { ok: false, error: `profile ${def.name} at ${f.size}: ${r.error}` };
   const props = r.props;
   const frame = memberFrame(f.from, f.to, f.rotation ?? 0);
-  const on: Vec2 = f.align
+  let on: Vec2 = f.align
     ? [props.min[0] + ((f.align[0] + 1) / 2) * props.envelope[0], props.min[1] + ((f.align[1] + 1) / 2) * props.envelope[1]]
     : def.anchor === "centroid"
       ? props.centroid
       : [0, 0];
+  // An offset moves the section off the line: the point on the line is that much the other way on the profile.
+  if (f.offset) on = [on[0] - f.offset[0], on[1] - f.offset[1]];
   const outline = sectionOutline(props).map((p) => add3(scale3(frame.x, p[0] - on[0]), scale3(frame.y, p[1] - on[1])));
   const radius = Math.max(...outline.map(len3));
   const d = sub3(f.to, f.from);

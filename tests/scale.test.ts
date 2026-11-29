@@ -69,7 +69,7 @@ describe("scale: validation", () => {
 
   it("is not a pattern seed", () => {
     expect(errorsOf(add(bracket, { id: "s", op: "scale", factor: 2 }, { id: "p", op: "linearPattern", feature: "s", direction: [1, 0, 0], spacing: 10, count: 2 }))).toEqual([
-      'p: feature: "s" is a scale; a pattern repeats an extrude, cut or hole',
+      'p: feature: "s" is a scale; a pattern repeats an extrude, cut, hole or member',
     ]);
   });
 });

@@ -71,9 +71,10 @@ test("relations: inferred while drawing, added from a selection, shown as glyphs
 });
 
 test("Smart Dimension: a line's length, a circle's diameter, two lines' angle, in the Modify box; a double-click edits one", async ({ page }) => {
+  // (Drawn at the length it is then given: the first length scales the whole sketch, which isn't what this tests.)
   await page.getByTestId("tool-line").click();
   await sketchClick(page, 0, 0);
-  await sketchClick(page, 30, 0);
+  await sketchClick(page, 45, 0);
   await page.keyboard.press("Escape");
   await page.getByTestId("tool-circle").click();
   await sketchClick(page, 60, 20);
@@ -85,7 +86,7 @@ test("Smart Dimension: a line's length, a circle's diameter, two lines' angle, i
   await sketchClick(page, 15, 0);
   await sketchClick(page, 15, -12);
   await expect(page.getByTestId("modify-box")).toBeVisible();
-  await expect(page.getByTestId("modify-value")).toHaveValue("30");
+  await expect(page.getByTestId("modify-value")).toHaveValue("45");
   await page.getByTestId("modify-value").fill("45");
   await page.getByTestId("modify-value").press("Enter");
   await expect(page.getByTestId("modify-box")).toHaveCount(0);
@@ -126,13 +127,14 @@ test("Smart Dimension: a line's length, a circle's diameter, two lines' angle, i
 
 test("right-click menus: an entity's relations and Ask AI…, a dimension's edit and delete, empty space's tools", async ({ page }) => {
   await page.getByTestId("tool-line").click();
+  // (Made vertical it is 40 long, the length it is then given: the first length would scale the sketch otherwise.)
   await sketchClick(page, 0, 0);
-  await sketchClick(page, 20, 15);
+  await sketchClick(page, 30, 40);
   await page.keyboard.press("Escape");
   await page.getByTestId("tool-select").click();
 
   // On the line: relations it can take, construction, delete, and Ask AI.
-  const [lx, ly] = await screenAt(page, 10, 7.5);
+  const [lx, ly] = await screenAt(page, 15, 20);
   await page.mouse.click(lx, ly, { button: "right" });
   const menu = page.getByTestId("context-menu");
   await expect(menu).toBeVisible();

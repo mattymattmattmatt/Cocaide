@@ -96,12 +96,13 @@ test("an empty sketch says so; a dimension that over-defines is offered as drive
 test("the Modify box takes functions and units, spins, and a renamed dimension drives another feature's depth", async ({ page }) => {
   // A rectangle from the origin.
   await page.getByTestId("tool-rect").click();
+  // (Drawn as wide as it is then made: the first length scales the whole sketch, which isn't what this tests.)
   await sketchClick(page, 0, 0);
-  await sketchClick(page, 40, 20);
+  await sketchClick(page, 14.142136, 20);
   await page.keyboard.press("d");
   // Its bottom side: sqrt(2)*10, worked out once; what it comes to shows as it is typed.
-  await sketchClick(page, 20, 0);
-  await sketchClick(page, 20, -10);
+  await sketchClick(page, 7, 0);
+  await sketchClick(page, 7, -10);
   await page.getByTestId("modify-value").fill("sqrt(2)*10");
   await expect(page.getByTestId("modify-evaluated")).toHaveText("= 14.142136 mm");
   await page.getByTestId("modify-value").press("Enter");

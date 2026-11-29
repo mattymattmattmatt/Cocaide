@@ -16,7 +16,8 @@ export function mirrorFeature(ctx: ToolCtx): Raw | string {
     // A flat face or a plane selected: mirror about it.
     const picked = selectionSize(ctx.selection) === 1 && (ctx.selection.faces.length === 1 || ctx.selection.datums?.length) ? refFromSelection(ctx.selection, ctx.view, ["plane"], ctx.resolved) : null;
     const plane = picked?.ok ? { type: "ref", ref: picked.ref } : yzPlane((bb.min[0] + bb.max[0]) / 2);
-    return { id: ctx.nextId("mirror"), op: "mirror", plane, feature: selected.id };
+    const many = ctx.picked && ctx.picked.length > 1 && ctx.picked.includes(String(selected.id)) ? ctx.resolved.filter((g) => ctx.picked!.includes(String(g.id)) && PATTERNABLE.includes(String(g.op))).map((g) => String(g.id)) : [];
+    return { id: ctx.nextId("mirror"), op: "mirror", plane, ...(many.length > 1 ? { features: many } : { feature: selected.id }) };
   }
   const body = ctx.pickedBody();
   const box = body ? bodyBox(ctx, body) : null;

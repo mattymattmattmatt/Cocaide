@@ -142,6 +142,22 @@ export function MemberProps({
       <Field label="On the line" hint="Seen from the To end: which point of the section the line runs through">
         <AlignGrid value={f.align as [number, number] | undefined} anchor={profile?.anchor ?? "centroid"} onChange={(a) => update({ align: a ?? null })} />
       </Field>
+      <Field label="Offset" unit="mm" hint="Moves the section off the line, across it and up it as seen from the To end (=expressions too): a purlin sat on a rafter's top">
+        <span className="offset-pair">
+          {[0, 1].map((k) => (
+            <NumberInput
+              key={k}
+              value={((f.offset as NumberValue[] | undefined)?.[k] as NumberValue) ?? 0}
+              onCommit={(v) => {
+                const next = [...((f.offset as NumberValue[] | undefined) ?? [0, 0])];
+                next[k] = v;
+                update({ offset: next.every((x) => x === 0) ? null : next });
+              }}
+              testId={`prop-offset-${"xy"[k]}`}
+            />
+          ))}
+        </span>
+      </Field>
       <Field label="Body">
         <TextInput value={body} onCommit={(name) => name !== body && rename(body, name)} testId="prop-body-name" />
       </Field>

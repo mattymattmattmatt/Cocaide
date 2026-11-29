@@ -188,7 +188,7 @@ export function DirectionInput({ value, onCommit, testId }: { value: NumberValue
         ))}
         <option value="custom">custom…</option>
       </select>
-      {custom && <Vec3Input value={value} onCommit={onCommit} />}
+      {custom && <Vec3Input value={value} onCommit={onCommit} testId={testId ? `${testId}-custom` : undefined} />}
     </span>
   );
 }

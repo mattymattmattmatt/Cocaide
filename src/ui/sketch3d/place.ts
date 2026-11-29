@@ -72,8 +72,15 @@ export function alongAxis(o: Vec3, d: Vec3, base: Vec3, k: number): number | nul
 
 /** A point `len` from `from` toward `to` (the direction of the line being drawn); null when they are one point. */
 export function atLength(from: Vec3, to: Vec3, len: number): Vec3 | null {
-  const v = [to[0] - from[0], to[1] - from[1], to[2] - from[2]];
-  const n = Math.hypot(v[0], v[1], v[2]);
+  let v = [to[0] - from[0], to[1] - from[1], to[2] - from[2]];
+  let n = Math.hypot(v[0], v[1], v[2]);
   if (n < 1e-9) return null;
+  // Pointed within a few degrees of X, Y or Z (a corner further along caught the pointer, say): a typed length goes square along it.
+  const k = [0, 1, 2].reduce((b, i) => (Math.abs(v[i]) > Math.abs(v[b]) ? i : b), 0);
+  if (Math.abs(v[k]) / n > Math.cos((3 * Math.PI) / 180)) {
+    v = [0, 0, 0];
+    v[k] = Math.sign(to[k] - from[k]);
+    n = 1;
+  }
   return from.map((x, i) => Math.round((x + (v[i] / n) * len) * 1e6) / 1e6 + 0) as Vec3;
 }

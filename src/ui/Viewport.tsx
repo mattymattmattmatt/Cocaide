@@ -305,7 +305,9 @@ export interface Draw3d {
   /** The sketch being drawn (its own overlay isn't snapped to as another sketch's). */
   sketch: string;
   /** A click: where (snapped), the existing point it is on, if any, and the other sketch's point or line it is on, if any (it follows that). */
-  onPlace(p: { at: Vec3; snap: string | null; link?: { sketch: string; point: string; t?: number } }): void;
+  onPlace(p: { at: Vec3; snap: string | null; link?: { sketch: string; point: string; t?: number }; by?: (number | string)[] }): void;
+  /** An "=expression" typed as a length, worked out against the part's parameters (null: it doesn't read). */
+  evaluate?(expr: string): number | null;
   /** One of its points dragged to a new place (on the work plane through where it was). */
   onMovePoint(id: string, at: Vec3): void;
   onPlane(plane: WorkPlane): void;
@@ -327,7 +329,7 @@ interface ViewportApi {
   /** The 3D sketch being drawn changed: draw it again. */
   redrawDraw3d(): void;
   /** A length typed while drawing a 3D sketch: the next point that far along the line under way (false: no line under way). */
-  drawLength(len: number): boolean;
+  drawLength(len: number, expr?: string): boolean;
   /** The frame's corners, and the one selected. */
   setCorners(list: readonly CornerMark[], selected: string | null): void;
   setUnderlay(u: Underlay | null): void;
@@ -3080,12 +3082,17 @@ export function Viewport({
         }
         redrawDraw3d();
       },
-      drawLength(len) {
+      drawLength(len, expr) {
         const d = draw3dRef.current;
         if (!d?.anchor || !drawHover || drawHover.snap) return false;
         const at = atLength(d.anchor, drawHover.at, len);
         if (!at) return false;
-        d.onPlace({ at, snap: null });
+        // An expression typed, along X, Y or Z: kept as the offset, so the line follows the parameters it reads.
+        const step = at.map((x, k) => x - d.anchor![k]);
+        const axis = step.findIndex((v) => Math.abs(v) > 1e-9);
+        const square = axis >= 0 && step.every((v, k) => k === axis || Math.abs(v) < 1e-9);
+        const by = expr && square ? step.map((v, k) => (k === axis ? (v > 0 ? expr : `=-(${expr.slice(1)})`) : 0)) : undefined;
+        d.onPlace({ at, snap: null, ...(by ? { by } : {}) });
         return true;
       },
       setSketchMarks(next) {
@@ -3437,11 +3444,14 @@ export function Viewport({
       if (!d || (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT" || t.isContentEditable))) return;
       if (e.key === "Tab") d.onPlane(nextPlane(d.plane));
       // A length typed while a line is under way: Enter puts the point that far along it.
-      else if (d.anchor && !e.ctrlKey && !e.metaKey && !e.altKey && /^[0-9.]$/.test(e.key)) setDrawTyped((v) => (v + e.key).slice(0, 12));
+      else if (d.anchor && !e.ctrlKey && !e.metaKey && !e.altKey && /^[0-9.]$/.test(e.key)) setDrawTyped((v) => (v + e.key).slice(0, 40));
+      // "=" starts an expression (=bays*bay): letters, operators and brackets too, until Enter.
+      else if (d.anchor && !e.ctrlKey && !e.metaKey && !e.altKey && e.key.length === 1 && (e.key === "=" ? !drawTypedRef.current : drawTypedRef.current.startsWith("=") && /^[\w+\-*/().^ ]$/.test(e.key))) setDrawTyped((v) => (v + e.key).slice(0, 40));
       else if (e.key === "Backspace" && drawTypedRef.current) setDrawTyped((v) => v.slice(0, -1));
       else if (e.key === "Enter" && drawTypedRef.current) {
-        const len = Number(drawTypedRef.current);
-        if (len > 0) api.current?.drawLength(len);
+        const typed = drawTypedRef.current;
+        const len = typed.startsWith("=") ? (d.evaluate?.(typed) ?? NaN) : Number(typed);
+        if (len > 0) api.current?.drawLength(len, typed.startsWith("=") ? typed : undefined);
         setDrawTyped("");
       } else if (e.key === "Escape" && drawTypedRef.current) setDrawTyped("");
       else if (e.key === "Escape") d.onEnd();

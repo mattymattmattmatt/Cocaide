@@ -1847,9 +1847,9 @@ function validatePattern(
 
 /** A pattern's or mirror's seeds: `feature` (one) or `features` (several, different), each an earlier feature a pattern can repeat. */
 function seedList(raw: Record<string, unknown>, c: Checker, earlier: ReadonlyMap<string, string>, what: "pattern" | "mirror"): { feature: string } | { features: string[] } | null {
-  const repeats = what === "pattern" ? "a pattern repeats an extrude, cut or hole" : "a mirror repeats an extrude, cut, hole or member";
+  const repeats = what === "pattern" ? "a pattern repeats an extrude, cut, hole or member" : "a mirror repeats an extrude, cut, hole or member";
   const one = (v: unknown, path: string): boolean => {
-    if (typeof v !== "string") c.fail(path, `must be the id of an earlier extrude, cut or hole (got ${describe(v)})`);
+    if (typeof v !== "string") c.fail(path, `must be the id of an earlier extrude, cut, hole or member (got ${describe(v)})`);
     else if (!earlier.has(v)) c.fail(path, `"${v}" is not a feature before this one`);
     else if (!patternable(earlier.get(v))) c.fail(path, `"${v}" is a ${earlier.get(v)}; ${repeats}`);
     else return true;
@@ -2063,7 +2063,7 @@ function libraryRef(v: unknown, path: string, c: Checker): { id: string; version
 
 function validateMember(raw: Record<string, unknown>, c: Checker, ctx: FeatureContext, earlier: ReadonlyMap<string, string>): MemberFeature | null {
   const { profiles, listed } = ctx;
-  c.keys(raw, "", ["id", "op", "profile", "size", "from", "to", "rotation", "align", "newBody", "along", "cutStart", "cutEnd"]);
+  c.keys(raw, "", ["id", "op", "profile", "size", "from", "to", "rotation", "align", "offset", "newBody", "along", "cutStart", "cutEnd"]);
   // A profile named by its family alone ("SHS") is the part's one profile of that family ("SHS (AS/NZS 1163)"), when just one is.
   let profileKey = typeof raw.profile === "string" ? raw.profile : undefined;
   if (profileKey !== undefined && !(profileKey in profiles) && !listed.includes(profileKey)) {
@@ -2107,6 +2107,8 @@ function validateMember(raw: Record<string, unknown>, c: Checker, ctx: FeatureCo
       align = undefined;
     }
   }
+  // Moved off its line across the section (along the profile's x and y), in mm: a purlin sitting on a rafter's top.
+  const offset = raw.offset === undefined ? undefined : c.vec2(raw, "offset", "");
   const newBody = raw.newBody === undefined ? undefined : bodyName(raw.newBody, "newBody", c);
   const along = raw.along === undefined ? undefined : isObject(raw.along) && typeof raw.along.sketch === "string" && typeof raw.along.entity === "string" ? { sketch: raw.along.sketch, entity: raw.along.entity } : undefined;
   if (raw.along !== undefined && !along) c.fail("along", 'is the sketch line it was put on: { "sketch", "entity" }');
@@ -2135,6 +2137,7 @@ function validateMember(raw: Record<string, unknown>, c: Checker, ctx: FeatureCo
   if (toNode) f.toNode = toNode;
   if (rotation !== undefined) f.rotation = rotation;
   if (align) f.align = align;
+  if (offset && (offset[0] !== 0 || offset[1] !== 0)) f.offset = offset;
   if (newBody) f.newBody = newBody;
   if (along) f.along = along;
   if (cutStart) f.cutStart = cutStart;

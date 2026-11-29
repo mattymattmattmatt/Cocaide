@@ -238,7 +238,12 @@ export function addSketchMembers(doc: RawDocument, spec: SketchMembersSpec): Ske
   const warnings: string[] = [];
   if (spec.corners !== "none" && members.length) {
     const after = validateDocument(next, { sketchFrames: spec.frames });
-    const all = after.features.flatMap((vf) => (vf.feature?.op === "member" ? [vf.feature as MemberFeature] : []));
+    // Members of another sketch than the new ones' are left alone: secondary framing drawn on its own sketch (purlins,
+    // girts) starts at the main frame's points but is no corner of it (a girt mitred into a column's foot). Joined by
+    // hand from the corner's marker when wanted. Members on nodes only (no sketch line) still count.
+    const newSketches = new Set(lines.map((l) => l.line.sketch));
+    const ofOther = (m: MemberFeature) => !members.includes(m.id) && !!m.along?.sketch && !newSketches.has(m.along.sketch);
+    const all = after.features.flatMap((vf) => (vf.feature?.op === "member" && !ofOther(vf.feature as MemberFeature) ? [vf.feature as MemberFeature] : []));
     const jointed = new Set(next.features.filter((f) => f.op === "joint").map((f) => String(f.node)));
     const length = (m: MemberFeature) => Math.hypot(...sub3(m.to, m.from));
     /** How upright a member is: 1 straight up, 0 level. */

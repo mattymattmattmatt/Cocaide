@@ -175,6 +175,8 @@ describe("drawing along an axis, and a typed length", () => {
     expect(atLength([0, 0, 0], [0, 0, 37], 800)).toEqual([0, 0, 800]);
     expect(atLength([10, 0, 0], [13, 4, 0], 10)).toEqual([16, 8, 0]);
     expect(atLength([1, 1, 1], [1, 1, 1], 5)).toBeNull();
+    // Pointed nearly along Y (a corner further down caught the pointer): square along Y.
+    expect(atLength([0, 0, 6000], [9.7, 11985, 5992], 36000)).toEqual([0, 36000, 6000]);
   });
 });
 

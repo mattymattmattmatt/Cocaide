@@ -2,6 +2,7 @@
 // one document command (one undo step in the model). Inside the session
 // there is a draft-level undo stack too.
 
+import { scaleForFirstDimension } from "./firstDimension";
 import { SidePanel } from "../SidePanel";
 import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
@@ -300,7 +301,11 @@ export function SketchMode({ session, model, onFinish, onCancel, onAsk, applyRef
       }
       return refuse("that would over-define the sketch: other relations or dimensions already fix it");
     }
-    return setConstraints([...draft.constraints, k], lifted.entities);
+    // The first length sizes the whole sketch (its proportions kept); the view follows it when it grew or shrank a lot.
+    const scaled = scaleForFirstDimension(lifted.entities, draft.constraints, k);
+    const ok = setConstraints([...draft.constraints, k], scaled?.entities ?? lifted.entities);
+    if (scaled && ok && (scaled.factor > 2 || scaled.factor < 0.5)) setFitToken((n) => n + 1);
+    return ok;
   };
 
   /** The over-defining dimension added driven: it measures, and nothing moves. */

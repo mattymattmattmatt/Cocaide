@@ -87,6 +87,11 @@ describe("the standard library", () => {
     expect(c[0]).toBe("C10010");
     expect(c.at(-1)).toBe("C30030");
     expect(family("z-purlin").sizes.map((s) => s.designation)).toContain("Z20015");
+    // The 150 and 250 deep ones by their codes (not "C1.55019").
+    expect(c).toContain("C15019");
+    expect(c).toContain("C25024");
+    expect(family("z-purlin").sizes.map((s) => s.designation)).toContain("Z15012");
+    expect(c.every((d) => /^C\d{5}$/.test(d))).toBe(true);
     expect(family("c-purlin").sizes.find((s) => s.designation === "C20015")!.values).toEqual({ d: 203, b: 76, L: 15.5, t: 1.5 });
     expect(area("mgp10", "90x45 MGP10").area).toBe(4050);
     expect(area("mgp10", "290x45 MGP10").envelope).toEqual([45, 290]);

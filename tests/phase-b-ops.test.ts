@@ -256,7 +256,7 @@ describe("patterns", () => {
 
   it("only repeats extrudes, cuts and holes", () => {
     const r = build(withFeatures({ id: "lp_1", op: "linearPattern", feature: "sketch_1", direction: [1, 0, 0], spacing: 20, count: 2 }));
-    expect(r.errors).toEqual(['lp_1: feature: "sketch_1" is a sketch; a pattern repeats an extrude, cut or hole']);
+    expect(r.errors).toEqual(['lp_1: feature: "sketch_1" is a sketch; a pattern repeats an extrude, cut, hole or member']);
   });
 });
 

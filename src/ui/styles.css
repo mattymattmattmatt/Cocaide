@@ -602,6 +602,8 @@ button.link.danger { color: var(--bad); }
 .node-link.broken { color: var(--bad); }
 .end-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .align-grid { display: flex; align-items: center; gap: 10px; }
+.offset-pair { display: flex; gap: 6px; }
+.offset-pair > * { flex: 1; min-width: 0; }
 .align-cells { display: grid; grid-template-columns: repeat(3, 18px); grid-template-rows: repeat(3, 18px); gap: 2px; padding: 3px; border: 1px dashed var(--border); border-radius: 4px; }
 .properties .align-cells button { width: 18px; height: 18px; padding: 0; border-radius: 3px; border: 1px solid var(--border); background: var(--panel-2); }
 .properties .align-cells button.on { background: var(--accent-2); border-color: var(--accent-2); }

@@ -1999,6 +1999,8 @@ export interface MemberFeature extends FeatureBase {
    * Without it, the profile's anchor is on the line.
    */
   align?: Vec2;
+  /** The section moved off its line by [x, y] mm along the profile's own axes (after align): a purlin on a rafter's top. */
+  offset?: Vec2;
   newBody?: string;
   /** The sketch line it was put on (Members from sketch): the rebuild warns when the member has left it. */
   along?: { sketch: string; entity: string };

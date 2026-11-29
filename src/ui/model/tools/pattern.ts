@@ -93,6 +93,9 @@ export function patternFeature(ctx: ToolCtx, op: "linearPattern" | "circularPatt
     return `Select ${PATTERNABLE_TEXT} in the feature tree, then Pattern.`;
   }
   const id = ctx.nextId(op === "linearPattern" ? "pattern" : "circular");
+  // Several picked in the tree (the selected one among them): each one patternable is a seed, in the tree's order.
+  const many = ctx.picked && ctx.picked.length > 1 && ctx.picked.includes(String(selected.id)) ? ctx.resolved.filter((g) => ctx.picked!.includes(String(g.id)) && PATTERNABLE.includes(String(g.op))).map((g) => String(g.id)) : [];
+  const seeds = many.length > 1 ? { features: many } : { feature: selected.id };
   // An edge, an axis or a round face selected in the view: the direction or the axis, by reference (so it follows the model).
   const picked = selectionSize(ctx.selection) > 0 && (ctx.selection.edges.length > 0 || ctx.selection.datums?.length || op === "circularPattern") ? refFromSelection(ctx.selection, ctx.view, ["axis"], ctx.resolved) : null;
   const along = picked?.ok ? picked.ref : null;
@@ -103,9 +106,9 @@ export function patternFeature(ctx: ToolCtx, op: "linearPattern" | "circularPatt
     // Along the edge picked; else the way along X or Y with the most of the part ahead of the seed (room for the copies).
     const roomy = roomiestDirection(ctx, selected);
     const dir: Vec3 = edge?.kind === "line" && edge.direction ? edge.direction : roomy;
-    return { id, op, feature: selected.id, ...(along ? { along } : { direction: roomy }), spacing: patternSpacingFor(seedWidth(ctx, selected, dir)), count: count(3) };
+    return { id, op, ...seeds, ...(along ? { along } : { direction: roomy }), spacing: patternSpacingFor(seedWidth(ctx, selected, dir)), count: count(3) };
   }
-  return { id, op, feature: selected.id, axis: along ? { ref: along } : { origin: [0, 0, 0], direction: [0, 0, 1] }, count: count(4) };
+  return { id, op, ...seeds, axis: along ? { ref: along } : { origin: [0, 0, 0], direction: [0, 0, 1] }, count: count(4) };
 }
 
 /** A new pattern with no seed picked yet: its session opens with the features field waiting for a click in the tree. */

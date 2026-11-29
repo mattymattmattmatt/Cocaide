@@ -34,6 +34,8 @@ export interface ToolCtx {
   selection: Selection;
   /** The feature selected in the tree, its expressions evaluated. */
   selected: Raw | undefined;
+  /** Every feature picked in the tree (Ctrl- and Shift-clicks), by id: a pattern or mirror takes them all as seeds. */
+  picked?: string[];
   /** Every feature, expressions evaluated ("=plate_t" is a number here): compute with these. */
   resolved: Raw[];
   /** Every feature as the document holds it: edit with these. */

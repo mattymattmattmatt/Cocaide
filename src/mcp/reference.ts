@@ -352,6 +352,8 @@ Editing the sketch then moves the members and joints on it. membersFromSketch do
 a member per line, shared nodes that follow the sketch, and the corners mitred or butted.
 "align": [ax, ay] on a member puts its line on the section's envelope ([-1..1, -1..1], seen from the "to" end,
 x across, y up): a frame whose nodes are its outside corners has its members aligned to the outside.
+"offset": [ox, oy] moves the section off its line by that many mm along the same x and y (after align; =expressions
+too): a purlin on a line at the rafters' eave point sits on their top with "align": [0, -1], "offset": [0, <rafter depth>].
 "cutStart" / "cutEnd": { "to": <plane or flat face>, "offset"? } cut a member's from / to end on a plane ({ "datum": "Top" },
 a plane feature) or a flat face of a body made before it ({ "face": <selector> }): it is built on until its whole section
 reaches the plane and cut there (a stringer's foot level on the floor, its head plumb against a trimmer, a rafter's
