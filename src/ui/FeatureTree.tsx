@@ -394,7 +394,8 @@ export function FeatureTree({
       slowClick.current = { id, timer: setTimeout(() => setRenaming(id), SLOW_CLICK_MS) };
       return;
     }
-    onSelect(selectedId === id ? null : id);
+    // A click selects (a feature just made is selected already: a click on it keeps it so, as CAD users expect); Esc or empty space clears.
+    onSelect(id);
   };
 
   const cancelSlowClick = () => {
@@ -810,6 +811,12 @@ export function FeatureTree({
         onMouseLeave={() => {
           setHoverId(null);
           onHover?.(null);
+        }}
+        // A click in the list's empty space, below the features: nothing selected.
+        onClick={(e) => {
+          if (e.target !== e.currentTarget) return;
+          setExtra([]);
+          onSelect(null);
         }}
       >
         {rows.map((r, k) => (

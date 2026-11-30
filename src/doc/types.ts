@@ -72,6 +72,29 @@ export interface Assembly {
   mates?: Mate[];
   /** The exploded view: steps in order, each moving some components by a distance (mm, assembly axes); a component's offset is the sum of the steps it is in. */
   explode?: ExplodeStep[];
+  /** Copies of components in a row (or a grid): a cleat at every purlin, a base plate at every column. */
+  patterns?: ComponentPattern[];
+}
+
+/** A number, or an "=expression" read against the document's parameters (=bay, =span/2). */
+export type NumberOrExpr = number | string;
+
+/**
+ * Copies of `components` placed where each is, then moved `spacing` along
+ * `direction` (assembly axes), `count` in all counting the originals; with a
+ * second direction, a grid. The copies are listed, measured, exported and
+ * drawn like components (ids "<component>-p<n>") but are not in
+ * `components`: they follow the originals, wherever mates put them.
+ */
+export interface ComponentPattern {
+  id: string;
+  components: string[];
+  direction: [NumberOrExpr, NumberOrExpr, NumberOrExpr];
+  spacing: NumberOrExpr;
+  count: NumberOrExpr;
+  direction2?: [NumberOrExpr, NumberOrExpr, NumberOrExpr];
+  spacing2?: NumberOrExpr;
+  count2?: NumberOrExpr;
 }
 
 export interface ExplodeStep {
@@ -94,6 +117,8 @@ export interface AssemblyComponent {
   transparent?: boolean;
   /** This copy's own colour, over its part's (a red one among grey ones). */
   appearance?: Appearance;
+  /** A pattern's copy (never written): the component it copies, and the pattern. */
+  copyOf?: { component: string; pattern: string };
 }
 
 export const MATE_TYPES = ["coincident", "distance", "parallel", "perpendicular", "angle", "concentric", "tangent", "lock"] as const;

@@ -2734,3 +2734,13 @@ button.look-button:focus-visible { outline: 2px solid var(--accent); outline-off
 .share-progress { display: flex; flex-direction: column; gap: 4px; margin-top: 8px; }
 .share-progress-bar { height: 6px; border-radius: 3px; background: var(--panel-2); overflow: hidden; border: 1px solid var(--border); }
 .share-progress-bar > div { height: 100%; background: var(--accent); transition: width 0.2s ease; }
+/* Component patterns in the assembly's component panel. */
+.asm-patterns { display: flex; flex-direction: column; gap: 8px; margin: 8px 0; }
+.asm-pattern { border: 1px solid var(--border); border-radius: 6px; padding: 6px 8px; display: flex; flex-direction: column; gap: 6px; }
+.asm-pattern legend { font-weight: 600; font-size: 12px; padding: 0 4px; }
+.asm-pattern-vec { display: flex; gap: 4px; }
+.asm-pattern-vec > input { flex: 1; min-width: 0; }
+.asm-pattern-input { width: 100%; min-width: 0; font: inherit; padding: 3px 6px; border: 1px solid var(--border); border-radius: 4px; background: var(--input-bg, var(--bg)); color: inherit; }
+.asm-planes { display: flex; gap: 4px; padding: 2px 0 4px 22px; width: 100%; }
+.asm-planes button { font-size: 11px; padding: 1px 6px; border: 1px solid var(--border); border-radius: 4px; background: none; color: inherit; display: inline-flex; align-items: center; gap: 3px; }
+.asm-planes button.on { background: var(--accent-soft, #dbeafe); border-color: var(--accent, #2563eb); }

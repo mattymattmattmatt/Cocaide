@@ -2,6 +2,8 @@
 // built in the kernel worker, the scene on screen, the solve, what is
 // selected, and every edit as one undo step with the mates solved.
 
+import { expandPatterns } from "../../assembly/patterns";
+import { documentParameters } from "../../doc/parameters";
 import { isMeshPart, meshSpecOf, scaleForSize, type MeshSpec } from "../../mesh/meshPart";
 import { glbPart } from "../../mesh/glbPart";
 import { loadMeshView, meshKey } from "../../mesh/loadMesh";
@@ -10,6 +12,7 @@ import { explodeOffsets } from "../../doc/assembly";
 import { autoExplode, explodeWithout, withOffset } from "../../assembly/explode";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { nextComponentId, nextMateId, SELF, validateAssembly } from "../../doc/assembly";
+import type { ComponentPattern } from "../../doc/types";
 import type { Command, RawDocument } from "../../doc/commands";
 import { geometryKey } from "../../doc/drawing";
 import type { Assembly, AssemblyComponent, Mate, MateRef, MateType, Vec3 } from "../../doc/types";
@@ -105,20 +108,25 @@ export function useAssembly(o: AssemblyOptions) {
   }, [docs, o.active]);
 
   const solve = useMemo((): AssemblySolve | null => (asm && asm.mates?.length ? solveAssembly(asm, views) : null), [asm, views]);
+  /** The assembly with its patterns' copies among its components: what is shown, listed, measured and exported. */
+  const expanded = useMemo(() => (asm ? expandPatterns(asm, documentParameters(doc)) : null), [asm, doc]);
+  const full = expanded?.assembly ?? null;
   // Exploded: each component moved by its explode steps (a view state; the steps are in the file).
   const [exploded, setExploded] = useState(false);
   const offsets = useMemo(() => explodeOffsets(asm ?? undefined), [asm]);
   const scene = useMemo(
     (): AssemblyScene =>
       composeScene(
-        (asm?.components ?? []).map((k) => {
-          const P = placementOf(dragging?.places[k.id] ?? k);
+        (full?.components ?? []).map((k) => {
+          // A copy follows its original while that is dragged.
+          const src = k.copyOf && dragging?.places[k.copyOf.component];
+          const P = src ? placementOf({ ...src, at: src.at.map((x, i) => x + (k.at![i] - (asm!.components.find((c) => c.id === k.copyOf!.component)?.at?.[i] ?? 0))) as Vec3 }) : placementOf(dragging?.places[k.id] ?? k);
           const o = exploded ? offsets.get(k.id) : undefined;
           return { id: k.id, placement: o ? { R: P.R, t: [P.t[0] + o[0], P.t[1] + o[1], P.t[2] + o[2]] as Vec3 } : P, view: views.get(k.part), hidden: k.hidden };
         }),
         typeof doc?.name === "string" ? `${doc.name} assembly` : "assembly",
       ),
-    [asm, views, doc?.name, dragging, exploded, offsets],
+    [asm, full, views, doc?.name, dragging, exploded, offsets],
   );
   const partOfComponent = (id: string) => {
     const c = asm?.components.find((x) => x.id === id);
@@ -190,6 +198,31 @@ export function useAssembly(o: AssemblyOptions) {
   );
 
   const base = (): Assembly => asm ?? { components: [] };
+
+  /** A new pattern of these components: two in a row along X, a little more than the first one's size apart. */
+  const addPattern = (components: string[]) => {
+    const a = base();
+    const taken = new Set([...a.components.map((k) => k.id), ...(a.patterns ?? []).map((p) => p.id)]);
+    let n = 1;
+    while (taken.has(`pattern_${n}`)) n++;
+    const id = `pattern_${n}`;
+    const first = a.components.find((k) => k.id === components[0]);
+    const size = first ? partSize(views.get(first.part) ?? ({ faces: [], edges: [] } as never)) : 100;
+    const spacing = Math.max(10, Math.round(size * 1.5));
+    commit({ ...a, patterns: [...(a.patterns ?? []), { id, components, direction: [1, 0, 0], spacing, count: 2 }] }, `Pattern ${components.join(", ")}`, false);
+    return id;
+  };
+  const editPattern = (id: string, patch: Partial<ComponentPattern>, label: string) => {
+    const a = base();
+    commit({ ...a, patterns: (a.patterns ?? []).map((p) => (p.id === id ? (clean({ ...p, ...patch }) as ComponentPattern) : p)) }, label, false);
+  };
+  const removePattern = (id: string) => {
+    const a = base();
+    const patterns = (a.patterns ?? []).filter((p) => p.id !== id);
+    const { patterns: _p, ...rest } = a;
+    void _p;
+    commit(patterns.length ? { ...rest, patterns } : rest, `Delete ${id}`, false);
+  };
 
   /** Where a new component goes: beside what is there (+X), clear of it. */
   const beside = (): Vec3 => {
@@ -356,9 +389,20 @@ export function useAssembly(o: AssemblyOptions) {
     return { ref, kind: "other" };
   };
 
+  /** Default planes of components picked in the tree (Front, Top, Right), for mates: beside the faces and edges picked in the view. */
+  const [planePicks, setPlanePicks] = useState<{ component: string; datum: "Front" | "Top" | "Right" }[]>([]);
+  const togglePlane = (component: string, datum: "Front" | "Top" | "Right") =>
+    setPlanePicks((now) => (now.some((p) => p.component === component && p.datum === datum) ? now.filter((p) => !(p.component === component && p.datum === datum)) : [...now, { component, datum }].slice(-2)));
   /** The two things selected, as mates hold them (or why not). */
   const picks = useMemo((): Picked[] | string => {
     const list: Picked[] = [];
+    for (const pp of planePicks) {
+      const k = asm?.components.find((x) => x.id === pp.component);
+      if (!k) continue;
+      const P = placementOf(k);
+      const n: Vec3 = pp.datum === "Top" ? [0, 0, 1] : pp.datum === "Front" ? [0, 1, 0] : [1, 0, 0];
+      list.push({ ref: { component: k.id, datum: pp.datum }, kind: "plane", normal: rotate(P.R, n), point: P.t as Vec3 });
+    }
     for (const f of selection.faces) {
       const p = pickedRef("face", f);
       if (typeof p === "string") return p;
@@ -371,7 +415,7 @@ export function useAssembly(o: AssemblyOptions) {
     }
     return list;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selection, scene, asm, views]);
+  }, [selection, scene, asm, views, planePicks]);
 
   /** Which mates the selection can make (all of them want two things of two components). */
   const mateChoices = useMemo((): { type: MateType; ok: boolean; why?: string }[] => {
@@ -427,6 +471,7 @@ export function useAssembly(o: AssemblyOptions) {
     const next = { ...base(), mates: [...(base().mates ?? []), m] };
     if (!commit(next, `Mate ${m.id}`)) {
       setSelection(EMPTY_SELECTION);
+      setPlanePicks([]);
       setItem({ kind: "mate", id: m.id });
       if (type === "lock") o.notice(lockWords(m.a.component, m.b.component, m.id), "info");
     }
@@ -557,7 +602,9 @@ export function useAssembly(o: AssemblyOptions) {
       const used = new Set(left.map((k) => k.part));
       const parts = Object.fromEntries(Object.entries(a.parts ?? {}).filter(([key]) => used.has(key)));
       const explode = explodeWithout(a.explode, it.id);
-      const next: Assembly = { components: left, ...(mates.length ? { mates } : {}), ...(Object.keys(parts).length ? { parts } : {}), ...(explode.length ? { explode } : {}) };
+      // Patterns keep their other components; one left with none goes.
+      const patterns = (a.patterns ?? []).map((p) => ({ ...p, components: p.components.filter((c) => c !== it.id) })).filter((p) => p.components.length);
+      const next: Assembly = { components: left, ...(mates.length ? { mates } : {}), ...(Object.keys(parts).length ? { parts } : {}), ...(explode.length ? { explode } : {}), ...(patterns.length ? { patterns } : {}) };
       commit(left.length ? next : null, `Delete ${it.id}`, false);
     }
     setItem(null);
@@ -619,7 +666,7 @@ export function useAssembly(o: AssemblyOptions) {
   };
 
   /** The assembly's components as the kernel places them. */
-  const placedForKernel = () => (asm?.components ?? []).map((k) => ({ id: k.id, part: k.part, ...placementOf(k), ...(k.appearance ? { appearance: k.appearance } : {}) }));
+  const placedForKernel = () => (full?.components ?? []).map((k) => ({ id: k.id, part: k.part, ...placementOf(k), ...(k.appearance ? { appearance: k.appearance } : {}) }));
 
   const interference = async () => {
     if (!asm || !doc) return;
@@ -627,8 +674,8 @@ export function useAssembly(o: AssemblyOptions) {
     try {
       const r = await o.kernel.assembly("interference", "assembly", docs, placedForKernel());
       if (!r.ok) return o.notice(`Interference: ${r.error}`, "error");
-      const sorted = sortClashes(asm, r.interference ?? [], (id) => {
-        const c = asm.components.find((x) => x.id === id);
+      const sorted = sortClashes(full ?? asm, r.interference ?? [], (id) => {
+        const c = (full ?? asm).components.find((x) => x.id === id);
         return c ? views.get(c.part) : undefined;
       });
       setClashes(sorted);
@@ -647,7 +694,8 @@ export function useAssembly(o: AssemblyOptions) {
       const r = await o.kernel.assembly("step", name, docs, placedForKernel());
       if (!r.ok || r.text === undefined) return o.notice(`STEP export: ${r.ok ? "nothing written" : r.error}`, "error");
       saveFile(`${name}.step`, r.text, "application/step");
-      o.notice(`Exported ${name}.step: ${asm.components.length} component${asm.components.length === 1 ? "" : "s"}, each a named solid where it sits.`, "info");
+      const n = (full ?? asm).components.length;
+      o.notice(`Exported ${name}.step: ${n} component${n === 1 ? "" : "s"}, each a named solid where it sits.`, "info");
     } finally {
       setBusy(null);
     }
@@ -656,7 +704,7 @@ export function useAssembly(o: AssemblyOptions) {
   /** The parts list: each part and how many components use it. */
   const bom = useMemo(() => {
     const rows = new Map<string, { part: string; name: string; qty: number }>();
-    for (const k of asm?.components ?? []) {
+    for (const k of full?.components ?? []) {
       // A sub-assembly is one row, marked so, with how many components it holds.
       const sub = doc ? partDocument(doc as Record<string, unknown>, k.part) : undefined;
       const label = doc ? partName(doc as Record<string, unknown>, k.part) : k.part;
@@ -889,6 +937,14 @@ export function useAssembly(o: AssemblyOptions) {
   return {
     doc,
     asm,
+    full,
+    patternProblems: expanded?.problems ?? {},
+    addPattern,
+    editPattern,
+    removePattern,
+    planePicks,
+    togglePlane,
+    clearPlanePicks: () => setPlanePicks([]),
     exploded,
     offsets,
     toggleExplode,

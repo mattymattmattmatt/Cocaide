@@ -2,7 +2,7 @@
 // strictly, as the drawing is, and never in the way of the part: what is
 // wrong with it is listed as the assembly's errors. Pure.
 
-import { MATE_TYPES, type Assembly, type AssemblyComponent, type ExplodeStep, type Mate, type MateRef, type Vec3 } from "./types";
+import { MATE_TYPES, type Assembly, type AssemblyComponent, type ExplodeStep, type ComponentPattern, type NumberOrExpr, type Mate, type MateRef, type Vec3 } from "./types";
 import { Checker, checkAppearance, validateEdgeSelector, validateFaceSelector } from "./validate";
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -18,7 +18,7 @@ export function validateAssembly(raw: unknown, c: Checker): Assembly | null {
     c.fail("assembly", `must be { "components": [...], "mates"?: [...], "parts"?: {...} } (got ${describe(raw)})`);
     return null;
   }
-  c.keys(raw, "assembly", ["parts", "components", "mates", "explode"]);
+  c.keys(raw, "assembly", ["parts", "components", "mates", "explode", "patterns"]);
   const parts: Record<string, unknown> = {};
   if (raw.parts !== undefined) {
     if (!isObject(raw.parts)) c.fail("assembly.parts", `must map part keys to part documents (got ${describe(raw.parts)})`);
@@ -137,7 +137,34 @@ export function validateAssembly(raw: unknown, c: Checker): Assembly | null {
         if (move) explode.push({ components: x.components as string[], move });
       });
   }
-  return { ...(Object.keys(parts).length ? { parts } : {}), components, ...(mates.length ? { mates } : {}), ...(explode.length ? { explode } : {}) };
+  const patterns: ComponentPattern[] = [];
+  if (raw.patterns !== undefined) {
+    if (!Array.isArray(raw.patterns)) c.fail("assembly.patterns", `must be a list of patterns { "id", "components", "direction", "spacing", "count" } (got ${describe(raw.patterns)})`);
+    else
+      raw.patterns.forEach((x, i) => {
+        const at = `assembly.patterns[${i}]`;
+        if (!isObject(x)) return c.fail(at, `must be a pattern { "id", "components", "direction", "spacing", "count" } (got ${describe(x)})`);
+        c.keys(x, at, ["id", "components", "direction", "spacing", "count", "direction2", "spacing2", "count2"]);
+        if (typeof x.id !== "string" || !/^[A-Za-z_][\w-]*$/.test(x.id)) return c.fail(`${at}.id`, `must be a name (got ${describe(x.id)})`);
+        if (patterns.some((q) => q.id === x.id) || components.some((k) => k.id === x.id)) return c.fail(`${at}.id`, `"${x.id}" is taken`);
+        if (!Array.isArray(x.components) || !x.components.length || !x.components.every((id) => typeof id === "string" && components.some((k) => k.id === id))) {
+          return c.fail(`${at}.components`, `must list components of the assembly (${components.map((k) => k.id).join(", ") || "none"}; got ${describe(x.components)})`);
+        }
+        const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v)) || (typeof v === "string" && v.trim().startsWith("="));
+        const vec = (v: unknown) => Array.isArray(v) && v.length === 3 && v.every(num);
+        if (!vec(x.direction)) return c.fail(`${at}.direction`, `must be [x, y, z]: numbers or =expressions (got ${describe(x.direction)})`);
+        for (const k of ["spacing", "count"] as const) if (!num(x[k])) return c.fail(`${at}.${k}`, `must be a number or an =expression (got ${describe(x[k])})`);
+        const two = x.direction2 !== undefined || x.spacing2 !== undefined || x.count2 !== undefined;
+        if (two) {
+          if (!vec(x.direction2)) return c.fail(`${at}.direction2`, `must be [x, y, z]: numbers or =expressions (got ${describe(x.direction2)})`);
+          for (const k of ["spacing2", "count2"] as const) if (!num(x[k])) return c.fail(`${at}.${k}`, `must be a number or an =expression (got ${describe(x[k])})`);
+        }
+        const pat: ComponentPattern = { id: x.id, components: x.components as string[], direction: x.direction as ComponentPattern["direction"], spacing: x.spacing as NumberOrExpr, count: x.count as NumberOrExpr };
+        if (two) Object.assign(pat, { direction2: x.direction2, spacing2: x.spacing2, count2: x.count2 });
+        patterns.push(pat);
+      });
+  }
+  return { ...(Object.keys(parts).length ? { parts } : {}), components, ...(mates.length ? { mates } : {}), ...(explode.length ? { explode } : {}), ...(patterns.length ? { patterns } : {}) };
 }
 
 /** Each component's exploded offset: the sum of the explode steps it is in (none: not moved). */

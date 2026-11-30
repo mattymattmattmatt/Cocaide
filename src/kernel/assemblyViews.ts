@@ -4,6 +4,8 @@
 // mass and material. The kernel's projector does the rest, as for a part of
 // many bodies.
 
+import { expandPatterns } from "../assembly/patterns";
+import { documentParameters } from "../doc/parameters";
 import { explodeOffsets } from "../doc/assembly";
 import { partDocuments } from "../assembly/model";
 import { placementOf } from "../assembly/transform";
@@ -54,7 +56,9 @@ export function projectAllViews(oc: OC, doc: Record<string, unknown>, specs: Vie
     else for (const s of own) out.set(s.id, { ...emptyView(s.id), problems: ["the part doesn't build"] });
   }
   let parts: Record<string, AssemblyPartInfo> | undefined;
-  const asm = doc.assembly as Assembly | undefined;
+  const rawAsm = doc.assembly as Assembly | undefined;
+  // Patterns' copies are drawn with the components they copy.
+  const asm = rawAsm?.patterns?.length ? expandPatterns(rawAsm, documentParameters(doc)).assembly : rawAsm;
   for (const source of ["assembly", "exploded"] as const) {
     const group = specs.filter((s) => s.source === source);
     if (!group.length) continue;

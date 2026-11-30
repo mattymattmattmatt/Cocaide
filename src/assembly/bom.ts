@@ -8,6 +8,8 @@ import { cutListSettings } from "../doc/cutListSettings";
 import type { Assembly } from "../doc/types";
 import type { CutItem, CutListResult } from "../weldment/items";
 import { partDocument, partName } from "./model";
+import { expandPatterns } from "./patterns";
+import { documentParameters } from "../doc/parameters";
 
 export interface BomPartInfo {
   massKg: number;
@@ -15,8 +17,10 @@ export interface BomPartInfo {
 }
 
 export function assemblyBom(doc: Record<string, unknown>, parts: Record<string, BomPartInfo> = {}): CutListResult | null {
-  const asm = doc.assembly as Assembly | undefined;
-  if (!asm?.components?.length) return null;
+  const raw = doc.assembly as Assembly | undefined;
+  if (!raw?.components?.length) return null;
+  // Patterns' copies count as components of their parts.
+  const asm = Array.isArray(raw.patterns) && raw.patterns.length ? expandPatterns(raw, documentParameters(doc)).assembly : raw;
   const order: string[] = [];
   const byPart = new Map<string, string[]>();
   for (const k of asm.components) {

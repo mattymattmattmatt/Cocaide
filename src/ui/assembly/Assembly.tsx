@@ -309,6 +309,19 @@ export function AssemblyMain({
                   <button className="asm-eye asm-row-action" title="Delete (with its mates)" onClick={() => a.remove({ kind: "component", id: k.id })} data-testid={`asm-delete-${k.id}`}>
                     <Icon name="trash" size={14} />
                   </button>
+                  {a.item?.kind === "component" && a.item.id === k.id && (
+                    // Its default planes, to mate to (a plate centred on a frame line): a click picks one, again drops it.
+                    <div className="asm-planes" data-testid={`asm-planes-${k.id}`}>
+                      {(["Front", "Top", "Right"] as const).map((pl) => {
+                        const on = a.planePicks.some((p) => p.component === k.id && p.datum === pl);
+                        return (
+                          <button key={pl} className={on ? "on" : ""} aria-pressed={on} onClick={() => a.togglePlane(k.id, pl)} title={`${k.id}'s ${pl} plane: pick it for a mate (with a face, or another component's plane)`} data-testid={`asm-plane-${k.id}-${pl}`}>
+                            <Icon name="plane" size={12} /> {pl}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
                 </li>
               ))}
             </ul>
@@ -353,6 +366,28 @@ export function AssemblyMain({
                   );
                 })}
               </ul>
+            )}
+            {!!a.asm?.patterns?.length && (
+              <>
+                <div className="asm-heading">Patterns</div>
+                <ul className="asm-list">
+                  {a.asm.patterns.map((p) => (
+                    <li key={p.id} className={`asm-mate-row${a.patternProblems[p.id] ? " failed" : ""}`} data-testid={`asm-pattern-row-${p.id}`} title={a.patternProblems[p.id] ?? `${p.components.join(", ")}: ${String(p.count)}${p.count2 !== undefined ? ` × ${String(p.count2)}` : ""}`}>
+                      <button className="asm-row-main" onClick={() => a.setItem({ kind: "component", id: p.components[0] })}>
+                        <Icon name="linearPattern" size={14} />
+                        <span className="asm-name">{p.id}</span>
+                        <span className="muted small">
+                          {p.components.join(", ")} × {String(p.count)}
+                          {p.count2 !== undefined ? ` × ${String(p.count2)}` : ""}
+                        </span>
+                      </button>
+                      <button className="asm-eye asm-row-action" title="Delete the pattern (its copies go)" onClick={() => a.removePattern(p.id)} data-testid={`asm-pattern-delete-${p.id}`}>
+                        <Icon name="trash" size={14} />
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </>
             )}
           </>
         )}
@@ -462,7 +497,7 @@ function AssemblyProps({ a, onEditPart }: { a: AssemblyWorkspace; onEditPart?: (
   const k = a.item?.kind === "component" ? a.asm?.components.find((x) => x.id === a.item!.id) : undefined;
   const m = a.item?.kind === "mate" ? a.asm?.mates?.find((x) => x.id === a.item!.id) : undefined;
   const st = m ? a.solve?.mates.find((x) => x.id === m.id) : undefined;
-  const picking = !a.measuring && a.selection.faces.length + a.selection.edges.length > 0;
+  const picking = !a.measuring && a.selection.faces.length + a.selection.edges.length + a.planePicks.length > 0;
   const sections: ReactNode[] = [];
   if (picking) {
     sections.push(
@@ -515,6 +550,7 @@ function AssemblyProps({ a, onEditPart }: { a: AssemblyWorkspace; onEditPart?: (
         <Field label="Rotation" unit="°">
           <Vec3Input value={rot} onCommit={(v) => a.editComponent(k.id, { rotation: v.map(Number) as Vec3 }, `Turn ${k.id}`)} testId="asm-prop-rotation" />
         </Field>
+        <PatternsOf a={a} id={k.id} />
         <ComponentLook a={a} id={k.id} />
         <p className="muted small">Turned about X, then Y, then Z, then moved. A mated component goes back where its mates hold it.</p>
         {a.holeCopyPlan && (
@@ -835,3 +871,71 @@ function ComponentLook({ a, id }: { a: AssemblyWorkspace; id: string }) {
   );
 }
 
+
+/** The patterns a component is in, each editable (numbers or =expressions from the part's parameters), and Pattern to start one. */
+function PatternsOf({ a, id }: { a: AssemblyWorkspace; id: string }) {
+  const mine = (a.asm?.patterns ?? []).filter((p) => p.components.includes(id));
+  const txt = (v: unknown) => (v === undefined ? "" : String(v));
+  const val = (t: string): number | string => {
+    const n = Number(t);
+    return t.trim() !== "" && Number.isFinite(n) ? n : t.trim().startsWith("=") ? t.trim() : `=${t.trim()}`;
+  };
+  const input = (pid: string, key: string, v: unknown, commit: (t: string) => void) => (
+    <input
+      key={`${pid}-${key}-${txt(v)}`}
+      className="asm-pattern-input"
+      defaultValue={txt(v)}
+      onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()}
+      onBlur={(e) => e.target.value !== txt(v) && e.target.value.trim() !== "" && commit(e.target.value)}
+      data-testid={`asm-pattern-${pid}-${key}`}
+    />
+  );
+  return (
+    <div className="asm-patterns" data-testid="asm-patterns">
+      {mine.map((p) => {
+        const dir = (key: "direction" | "direction2", i: number) =>
+          input(p.id, `${key}-${"xyz"[i]}`, (p[key] ?? [0, 0, 0])[i], (t) => {
+            const d = [...(p[key] ?? [0, 0, 0])] as [number | string, number | string, number | string];
+            d[i] = val(t);
+            a.editPattern(p.id, { [key]: d }, `${p.id}: ${key}`);
+          });
+        return (
+          <fieldset key={p.id} className="asm-pattern" data-testid={`asm-pattern-${p.id}`}>
+            <legend>
+              {p.id}
+              {a.patternProblems[p.id] && <span className="error-text small"> · {a.patternProblems[p.id]}</span>}
+            </legend>
+            <Field label="Components">{input(p.id, "components", p.components.join(", "), (t) => a.editPattern(p.id, { components: t.split(/[\s,]+/).filter(Boolean) }, `${p.id}: components`))}</Field>
+            <Field label="Direction" hint="Assembly axes; numbers or =expressions (=cos(pitch))">
+              <span className="asm-pattern-vec">{[0, 1, 2].map((i) => dir("direction", i))}</span>
+            </Field>
+            <Field label="Spacing" unit="mm">{input(p.id, "spacing", p.spacing, (t) => a.editPattern(p.id, { spacing: val(t) }, `${p.id}: spacing`))}</Field>
+            <Field label="Count" hint="The original counts as one">{input(p.id, "count", p.count, (t) => a.editPattern(p.id, { count: val(t) }, `${p.id}: count`))}</Field>
+            <label className="check">
+              <input
+                type="checkbox"
+                checked={p.direction2 !== undefined}
+                onChange={(e) => a.editPattern(p.id, e.target.checked ? { direction2: [0, 1, 0], spacing2: p.spacing, count2: 2 } : { direction2: undefined, spacing2: undefined, count2: undefined }, `${p.id}: second direction`)}
+                data-testid={`asm-pattern-${p.id}-second`}
+              />
+              Second direction (a grid)
+            </label>
+            {p.direction2 !== undefined && (
+              <>
+                <Field label="Direction 2">
+                  <span className="asm-pattern-vec">{[0, 1, 2].map((i) => dir("direction2", i))}</span>
+                </Field>
+                <Field label="Spacing 2" unit="mm">{input(p.id, "spacing2", p.spacing2, (t) => a.editPattern(p.id, { spacing2: val(t) }, `${p.id}: spacing 2`))}</Field>
+                <Field label="Count 2">{input(p.id, "count2", p.count2, (t) => a.editPattern(p.id, { count2: val(t) }, `${p.id}: count 2`))}</Field>
+              </>
+            )}
+          </fieldset>
+        );
+      })}
+      <button type="button" onClick={() => a.addPattern([id])} data-testid="asm-pattern-add" title="Copies of this component in a row (or a grid): a cleat at every purlin, a base plate at every column. The copies follow it.">
+        <Icon name="linearPattern" size={14} />
+        Pattern this component
+      </button>
+    </div>
+  );
+}
