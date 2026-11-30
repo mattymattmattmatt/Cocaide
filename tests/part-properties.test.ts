@@ -43,7 +43,7 @@ describe("the document's properties", () => {
     expect(errorsOf({ ...bracket, properties: PROPS })).toEqual([]);
     expect(validateDocument({ ...bracket, properties: PROPS }).properties).toEqual(PROPS);
     expect(errorsOf({ ...bracket, properties: { partNumber: 1001, colour: "red", revision: " ", custom: { "": "x", Job: 7 } } })).toEqual([
-      'document: properties: unknown field "colour" (allowed: partNumber, description, revision, author, finish, custom)',
+      'document: properties: unknown field "colour" (allowed: partNumber, description, revision, author, finish, custom, fastener)',
       "document: properties.partNumber: must be text (got 1001)",
       "document: properties.revision: is empty; leave it out instead",
       'document: properties.custom: a property name must be 1 to 60 characters (got "")',
