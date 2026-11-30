@@ -884,7 +884,7 @@ function AssemblyProps({ a, onEditPart }: { a: AssemblyWorkspace; onEditPart?: (
           </thead>
           <tbody>
             {a.bom.map((r, i) => (
-              <tr key={r.part}>
+              <tr key={`${r.part}|${r.name}`}>
                 <td>{i + 1}</td>
                 <td>{r.name}</td>
                 <td>{r.qty}</td>

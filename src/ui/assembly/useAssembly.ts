@@ -813,12 +813,14 @@ export function useAssembly(o: AssemblyOptions) {
       // A sub-assembly is one row, marked so, with how many components it holds.
       const sub = doc ? partDocument(doc as Record<string, unknown>, k.part) : undefined;
       const label = doc ? partName(doc as Record<string, unknown>, k.part) : k.part;
-      const r = rows.get(k.part) ?? { part: k.part, name: k.part !== SELF && isSubAssembly(sub) ? `${label} (sub-assembly, ${componentCount(sub)} components)` : label, qty: 0 };
+      // An opposite-hand copy is a part of its own, made the other way round.
+      const key = k.reflect !== undefined ? `${k.part}\u0000opposite` : k.part;
+      const r = rows.get(key) ?? { part: k.part, name: k.part !== SELF && isSubAssembly(sub) ? `${label} (sub-assembly, ${componentCount(sub)} components)` : `${label}${k.reflect !== undefined ? " (opposite hand)" : ""}`, qty: 0 };
       r.qty++;
-      rows.set(k.part, r);
+      rows.set(key, r);
     }
     return [...rows.values()];
-  }, [asm, doc]);
+  }, [full, doc]);
 
   const pick = (t: PickTarget | null, additive: boolean) => {
     // Faces and edges only: what mates hold.
