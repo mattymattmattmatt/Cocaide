@@ -47,7 +47,7 @@ describe("the assembly in the document", () => {
     expect(errorsOf({ components: two, mates: [{ id: "m", type: "distance", a: { component: "a", face: TOP }, b: { component: "b", face: TOP } }] })[0]).toMatch(/a distance mate needs the distance/);
     expect(errorsOf({ components: two, mates: [{ id: "m", type: "coincident", a: { component: "a", face: TOP }, b: { component: "a", face: BOTTOM } }] })[0]).toMatch(/mates two things of one component/);
     expect(errorsOf({ components: two, mates: [{ id: "m", type: "glue", a: { component: "a", face: TOP }, b: { component: "b", face: TOP } }] })[0]).toMatch(/type: must be "coincident"/);
-    expect(errorsOf({ components: two, mates: [{ id: "m", type: "coincident", a: { component: "a", datum: "Top" }, b: { component: "b", datum: "Sideways" } }] })[0]).toMatch(/datum: must be "Top"/);
+    expect(errorsOf({ components: two, mates: [{ id: "m", type: "coincident", a: { component: "a", datum: "Top" }, b: { component: "b", datum: "not a name!" } }] })[0]).toMatch(/datum: must be "Top"/);
     // The assembly never stops the part: the part's features are as they were.
     expect(validateDocument({ ...bracket, assembly: { components: [{ id: "a", part: "nope" }] } }).features.every((f) => f.errors.length === 0)).toBe(true);
   });

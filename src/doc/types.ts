@@ -129,8 +129,10 @@ export interface MateRef {
   component: string;
   face?: FaceSelector;
   edge?: EdgeSelector;
-  /** "Top", "Front", "Right" (planes), "X", "Y", "Z" (axes) or "Origin", of the component's part. */
+  /** "Top", "Front", "Right" (planes), "X", "Y", "Z" (axes) or "Origin", of the component's part; or a plane, axis or point feature of it ("plane_1"). */
   datum?: string;
+  /** A node of the component's part (a frame's corner, "B"): a point. */
+  node?: string;
 }
 
 export interface Mate {

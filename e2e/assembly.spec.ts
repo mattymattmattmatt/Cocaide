@@ -686,3 +686,34 @@ test("an assembly put into an assembly: in as one sub-assembly, listed once, mat
   await page.getByTestId("asm-interference").click();
   await expect(page.getByTestId("asm-clashes")).toBeVisible();
 });
+
+test("a component mated by its frame's nodes: the second table frame's corner E on the first's corner C", async ({ page }) => {
+  const table = readFileSync(new URL("../examples/table-frame.cocaide.json", import.meta.url), "utf8");
+  await page.evaluate((text) => localStorage.setItem("cocaide.document.v1", JSON.stringify({ text, savedText: text })), table);
+  await page.goto("/?e2e");
+  await expect(page.getByTestId("status")).toHaveText(/^Rebuilt/, { timeout: 60_000 });
+  await page.getByTestId("mode-assembly").click();
+  for (let i = 0; i < 2; i++) {
+    await page.getByTestId("asm-insert").click();
+    await page.getByTestId("asm-insert-self").click();
+  }
+  const ids = ((await savedDocument(page)).assembly as { components: { id: string }[] }).components.map((k) => k.id);
+  expect(ids).toHaveLength(2);
+  const row = (id: string) => page.getByTestId(`asm-component-${id}`).locator(".asm-row").first();
+  await row(ids[0]).click();
+  // Its frame's nodes are offered to mate to, beside its default planes.
+  await expect(page.getByTestId(`asm-ref-${ids[0]}`)).toContainText("Node C");
+  await page.getByTestId(`asm-ref-${ids[0]}`).selectOption("node:C");
+  await expect(page.getByTestId(`asm-ref-on-${ids[0]}-node:C`)).toBeVisible();
+  await row(ids[1]).click();
+  await page.getByTestId(`asm-ref-${ids[1]}`).selectOption("node:E");
+  // A point and a point: coincident or a distance, nothing that needs a direction.
+  await expect(page.getByTestId("asm-mate-btn-coincident")).toBeEnabled();
+  await expect(page.getByTestId("asm-mate-btn-parallel")).toBeDisabled();
+  await page.getByTestId("asm-mate-btn-coincident").click();
+  await expect(page.getByTestId("asm-mate-title-coincident1")).toBeVisible();
+  const asm = (await savedDocument(page)).assembly as { components: { id: string; at?: number[] }[]; mates: { a: unknown; b: unknown }[] };
+  expect(asm.mates[0]).toMatchObject({ a: { component: ids[0], node: "C" }, b: { component: ids[1], node: "E" } });
+  // C is (1200, 600, 900) on the first; E (0, 0, 0) on the second: the second's origin goes to C.
+  expect(asm.components[1].at!.map((x) => Math.round(x))).toEqual([1200, 600, 900]);
+});

@@ -7,6 +7,7 @@ import type { EdgeInfo, FaceInfo, FeatureStatus, Measurements, MeshData, SketchO
 import type { BodyRange } from "../kernel/bodies";
 import type { HoleRecord } from "../kernel/rebuild";
 import type { Datum } from "../features/datum";
+import type { Vec3 } from "../doc/types";
 import type { Closest, MassProperties, MeasureRef } from "../kernel/evaluate";
 
 export type KernelRequest =
@@ -44,6 +45,8 @@ export interface RebuildView {
   bodies: BodyRange[];
   /** The plane, axis and point features that built, by id, in order: where each is now (the viewport draws and picks them). */
   datums: Record<string, Datum>;
+  /** The frame's nodes, by name, where they are (when the part has any): mates in an assembly can hold them. */
+  nodes?: Record<string, Vec3>;
   /** The holes and threads that built (a thread's record, a tapped hole's): the view draws their cosmetic threads. */
   holes?: HoleRecord[];
   /** By feature id: whose faces and edges its selectors matched (the tree's parents and children through the part's geometry). */

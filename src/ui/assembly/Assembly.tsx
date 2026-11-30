@@ -41,7 +41,8 @@ const MATE_WORDS: Record<MateType, { label: string; icon: IconName; hint: string
 const num = (v: number) => (Math.round(v * 100) / 100).toLocaleString("en-AU");
 /** What a mate holds of a component, in words: "flat face", "round face Ø6", "edge", "Top plane". */
 function refWords(r: MateRef): string {
-  if (r.datum) return r.datum === "Origin" ? "origin" : ["X", "Y", "Z"].includes(r.datum) ? `${r.datum} axis` : `${r.datum} plane`;
+  if (r.node) return `node ${r.node}`;
+  if (r.datum) return r.datum === "Origin" ? "origin" : ["X", "Y", "Z"].includes(r.datum) ? `${r.datum} axis` : ["Top", "Front", "Right"].includes(r.datum) ? `${r.datum} plane` : r.datum;
   if (r.face) return r.face.type === "cylindrical" ? `round face${r.face.radius ? ` Ø${num(r.face.radius * 2)}` : ""}` : "flat face";
   if (r.edge) return r.edge.kind === "circle" ? `round edge${r.edge.radius ? ` Ø${num(r.edge.radius * 2)}` : ""}` : "edge";
   return "part";
@@ -321,6 +322,45 @@ export function AssemblyMain({
                           </button>
                         );
                       })}
+                      {a.planePicks
+                        .filter((p) => p.component === k.id && !["Front", "Top", "Right"].includes(p.datum))
+                        .map((p) => (
+                          <button key={p.datum} className="on" aria-pressed onClick={() => a.togglePlane(k.id, p.datum)} title="Picked for a mate: click to drop it" data-testid={`asm-ref-on-${k.id}-${p.datum}`}>
+                            {p.datum.startsWith("node:") ? `Node ${p.datum.slice(5)}` : p.datum} ×
+                          </button>
+                        ))}
+                      {(() => {
+                        const named = a.namedRefs(k.id);
+                        if (!named.datums.length && !named.nodes.length) return null;
+                        return (
+                          <select
+                            value=""
+                            onChange={(e) => e.target.value && a.togglePlane(k.id, e.target.value)}
+                            title="A node of its frame (a corner: B, C…) or a plane, axis or point feature of its part, to mate to"
+                            data-testid={`asm-ref-${k.id}`}
+                          >
+                            <option value="">Node / datum…</option>
+                            {named.nodes.length > 0 && (
+                              <optgroup label="Nodes">
+                                {named.nodes.map((n) => (
+                                  <option key={n} value={`node:${n}`}>
+                                    Node {n}
+                                  </option>
+                                ))}
+                              </optgroup>
+                            )}
+                            {named.datums.length > 0 && (
+                              <optgroup label="Planes, axes, points">
+                                {named.datums.map((d) => (
+                                  <option key={d} value={d}>
+                                    {d}
+                                  </option>
+                                ))}
+                              </optgroup>
+                            )}
+                          </select>
+                        );
+                      })()}
                     </div>
                   )}
                 </li>

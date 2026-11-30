@@ -666,6 +666,8 @@ Wherever a plane, an axis or a point is needed by reference (a sketch's or a mir
   { "datum": "Top" | "Front" | "Right" }   default planes through the origin (Z up): Top = XY (normal +Z), Front = XZ
                                            (normal -Y), Right = YZ (normal +X)
   { "datum": "Origin" }                    the origin, a point;  { "datum": "X" | "Y" | "Z" }  the axes through it
+  { "datum": "plane_1" }                   a plane, axis or point feature of the component's part
+  { "node": "B" }                          a node of the part's frame: a point (coincident or distance to a plane, axis or point)
   { "datum": "<id>" }                      an earlier plane, axis or point feature
   { "datum": "<cs id>", "part": "XY" | "YZ" | "ZX" | "X" | "Y" | "Z" | "origin" }
                                            a coordinate system's plane, axis or origin (op "coordinateSystem"); without

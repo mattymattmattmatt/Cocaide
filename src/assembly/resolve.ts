@@ -3,7 +3,8 @@
 // edge selector on its edges (straight: its line; round: its axis), a
 // default plane or axis by name. In the part's own frame. Pure.
 
-import type { MateRef } from "../doc/types";
+import type { MateRef, Vec3 } from "../doc/types";
+import type { Datum } from "../features/datum";
 import { describeWanted, selectEdges, selectFaces } from "../kernel/selectors";
 import type { EdgeInfo, FaceInfo } from "../kernel/topology";
 import type { MateGeom } from "./solve";
@@ -13,6 +14,9 @@ export interface PartTopology {
   edges: EdgeInfo[];
   /** The part's drilled holes, when it was built here (a STEP part has none): a tapped one's drill and thread. */
   holes?: { diameter: number; thread?: { major: number; designation: string } }[];
+  /** Its plane, axis and point features, where they are; and its frame's nodes. */
+  datums?: Record<string, Datum>;
+  nodes?: Record<string, Vec3>;
 }
 
 const DATUMS: Record<string, MateGeom> = {
@@ -27,8 +31,20 @@ const DATUMS: Record<string, MateGeom> = {
 
 /** The geometry a mate holds, in its part's frame; or why it can't be found. */
 export function mateGeometry(ref: MateRef, part: PartTopology | undefined): MateGeom | string {
-  if (ref.datum) return DATUMS[ref.datum] ?? `no default plane or axis "${ref.datum}"`;
+  if (ref.datum && Object.hasOwn(DATUMS, ref.datum)) return DATUMS[ref.datum];
   if (!part) return `${ref.component}'s part has not been built`;
+  if (ref.node) {
+    const p = part.nodes?.[ref.node];
+    return p ? { kind: "point", p } : `${ref.component}'s part has no node "${ref.node}"${part.nodes && Object.keys(part.nodes).length ? ` (nodes: ${Object.keys(part.nodes).join(", ")})` : ""}`;
+  }
+  if (ref.datum) {
+    const d = part.datums?.[ref.datum];
+    if (!d) return `${ref.component}'s part has no plane, axis or point "${ref.datum}"`;
+    if (d.kind === "plane") return { kind: "plane", p: d.origin, n: d.normal };
+    if (d.kind === "axis") return { kind: "axis", p: d.origin, d: d.direction };
+    if (d.kind === "point") return { kind: "point", p: d.at };
+    return `"${ref.datum}" is a coordinate system: mate to one of its planes or axes`;
+  }
   if (ref.face) {
     const r = selectFaces(part.faces, ref.face);
     if (r.matches.length !== 1) return `${ref.component}: the face selector matched ${r.matches.length} faces (wanted ${describeWanted(ref.face, 1)}): pick the face again`;

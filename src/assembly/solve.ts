@@ -333,8 +333,14 @@ function solveOnce(placements: Map<string, Placement>, fixed: Set<string>, mates
   // turns are counted in mm like its shifts and the least move is the least for both.
   const reach = new Map<string, number>(free.map((k) => [k, 20]));
   for (const m of mates)
-    for (const side of [m.a, m.b])
-      if (reach.has(side.component)) reach.set(side.component, Math.max(reach.get(side.component)!, Math.hypot(...side.geom.p)));
+    for (const [side, other] of [[m.a, m.b], [m.b, m.a]] as const) {
+      if (!reach.has(side.component)) continue;
+      // And how far the thing it is mated to is from its origin: a plane 12 m away is measured along its normal, so a
+      // turn there moves the distance by θ × 12 m; counted at that reach, it slides there rather than spinning.
+      const at = live.get(side.component)!.t;
+      const far = world(other.geom, live.get(other.component)!).p;
+      reach.set(side.component, Math.max(reach.get(side.component)!, Math.hypot(...side.geom.p), Math.hypot(far[0] - at[0], far[1] - at[1], far[2] - at[2])));
+    }
   // A component moved by its 6 numbers: a shift, then a turn about its own origin's place (in mm at its reach).
   const moved = (base: Map<string, Placement>, x: number[]): Map<string, Placement> => {
     const out = new Map(base);
@@ -351,15 +357,29 @@ function solveOnce(placements: Map<string, Placement>, fixed: Set<string>, mates
   const weight = free.map((_, i) => Math.pow(8, Math.min(6, free.length - 1 - i)));
   let iterations = 0;
   let r = all(live);
-  let lambda = 1e-3;
   const n = free.length * 6;
   const max = opts.iterations ?? 200;
-  while (n && norm(r) > 1e-10 && iterations < max) {
+  // First slid only (a distance or a point is reached by sliding alone, in a step or two, however far), then slid and
+  // turned: a part far from what it mates to doesn't spin toward it instead.
+  const start = new Map([...live].map(([k, p]) => [k, { R: p.R.map((row) => [...row]) as Placement["R"], t: [...p.t] as Vec3 }]));
+  const r0 = r;
+  for (const turns of [false, true]) {
+  // Sliding alone that doesn't hold every mate is a compromise: the full solve starts from where things were instead.
+  if (turns && norm(r) > 1e-10) {
+    for (const [k, p] of start) live.set(k, p);
+    r = r0;
+  }
+  let lambda = 1e-3;
+  const stop = turns ? max : Math.min(max, 20);
+  let steps = 0;
+  while (n && norm(r) > 1e-10 && iterations < max && steps < stop) {
     iterations++;
-    // Numeric Jacobian, column by column.
+    steps++;
+    // Numeric Jacobian, column by column (the turns' columns left empty while sliding only).
     const h = 1e-6;
     const J: number[][] = r.map(() => new Array(n).fill(0));
     for (let j = 0; j < n; j++) {
+      if (!turns && j % 6 >= 3) continue;
       const x = new Array(n).fill(0);
       x[j] = h;
       const rj = all(moved(live, x));
@@ -389,6 +409,7 @@ function solveOnce(placements: Map<string, Placement>, fixed: Set<string>, mates
       } else lambda *= 10;
     }
     if (!improved) break;
+  }
   }
   const status: MateStatus[] = mates.map((m) => {
     const res = residuals(m, world(m.a.geom, live.get(m.a.component)!), world(m.b.geom, live.get(m.b.component)!));

@@ -35,6 +35,7 @@ import { BODY_COLORS } from "../Viewport";
 import { PART_GREY, type LookInfo } from "../appearance/targets";
 import type { Appearance } from "../../doc/types";
 import { placementOf, pointTo, apply as rotate } from "../../assembly/transform";
+import { mateGeometry } from "../../assembly/resolve";
 import { pickInto, EMPTY_SELECTION, type PickTarget, type Selection } from "../model/selection";
 import { pickFile, saveFile } from "../files/pick";
 import type { HandleSpec } from "../evaluate/handles";
@@ -54,7 +55,7 @@ export interface AssemblyOptions {
 /** What a picked face or edge is, as a mate holds it, and where it is now in the assembly. */
 interface Picked {
   ref: MateRef;
-  kind: "plane" | "axis" | "other";
+  kind: "plane" | "axis" | "point" | "other";
   normal?: Vec3;
   point?: Vec3;
   /** A round face's radius. */
@@ -406,10 +407,19 @@ export function useAssembly(o: AssemblyOptions) {
     return { ref, kind: "other" };
   };
 
-  /** Default planes of components picked in the tree (Front, Top, Right), for mates: beside the faces and edges picked in the view. */
-  const [planePicks, setPlanePicks] = useState<{ component: string; datum: "Front" | "Top" | "Right" }[]>([]);
-  const togglePlane = (component: string, datum: "Front" | "Top" | "Right") =>
+  /**
+   * Planes, axes, points and nodes of components picked in the tree, for mates: the default planes (Front, Top, Right),
+   * the part's own plane, axis and point features, and its frame's nodes ("node:B"); beside faces and edges picked in the view.
+   */
+  const [planePicks, setPlanePicks] = useState<{ component: string; datum: string }[]>([]);
+  const togglePlane = (component: string, datum: string) =>
     setPlanePicks((now) => (now.some((p) => p.component === component && p.datum === datum) ? now.filter((p) => !(p.component === component && p.datum === datum)) : [...now, { component, datum }].slice(-2)));
+  /** What a component's part offers to mate to by name: its plane, axis and point features, and its nodes. */
+  const namedRefs = (component: string): { datums: string[]; nodes: string[] } => {
+    const k = asm?.components.find((x) => x.id === component);
+    const v = k ? views.get(k.part) : undefined;
+    return { datums: Object.entries(v?.datums ?? {}).filter(([, d]) => d.kind !== "frame").map(([id]) => id), nodes: Object.keys(v?.nodes ?? {}) };
+  };
   /** The two things selected, as mates hold them (or why not). */
   const picks = useMemo((): Picked[] | string => {
     const list: Picked[] = [];
@@ -417,8 +427,12 @@ export function useAssembly(o: AssemblyOptions) {
       const k = asm?.components.find((x) => x.id === pp.component);
       if (!k) continue;
       const P = placementOf(k);
-      const n: Vec3 = pp.datum === "Top" ? [0, 0, 1] : pp.datum === "Front" ? [0, 1, 0] : [1, 0, 0];
-      list.push({ ref: { component: k.id, datum: pp.datum }, kind: "plane", normal: rotate(P.R, n), point: P.t as Vec3 });
+      const ref: MateRef = pp.datum.startsWith("node:") ? { component: k.id, node: pp.datum.slice(5) } : { component: k.id, datum: pp.datum };
+      const g = mateGeometry(ref, views.get(k.part));
+      if (typeof g === "string") return g;
+      if (g.kind === "plane") list.push({ ref, kind: "plane", normal: rotate(P.R, g.n), point: pointTo(P, g.p) });
+      else if (g.kind === "axis") list.push({ ref, kind: "axis", normal: rotate(P.R, g.d), point: pointTo(P, g.p) });
+      else if (g.kind === "point") list.push({ ref, kind: "point", point: pointTo(P, g.p) });
     }
     for (const f of selection.faces) {
       const p = pickedRef("face", f);
@@ -443,14 +457,16 @@ export function useAssembly(o: AssemblyOptions) {
     const [a, b] = picks.map((p) => p.kind);
     const planes = a === "plane" && b === "plane";
     const axes = a === "axis" && b === "axis";
-    const oriented = a !== "other" && b !== "other";
+    const oriented = a !== "other" && b !== "other" && a !== "point" && b !== "point";
+    // A point (a node, a point feature) is coincident with, or a distance from, a plane, an axis or another point.
+    const pointy = (a === "point" || b === "point") && a !== "other" && b !== "other";
     // Tangent: a round face (it has a radius) and a flat or round face.
     const [ra, rb] = [picks[0].radius !== undefined, picks[1].radius !== undefined];
     const tangent = (ra && rb) || (ra && b === "plane") || (rb && a === "plane");
     return types.map((type) => {
       // Lock takes anything of each: it holds the parts, not what was picked.
-      const ok = type === "lock" ? true : type === "concentric" ? axes : type === "tangent" ? tangent : oriented;
-      return { type, ok, ...(ok ? {} : { why: type === "concentric" ? "Concentric takes two round faces or edges (or axes)" : type === "tangent" ? "Tangent takes a round face and a flat or round face (faces, not edges)" : "Pick flat or round faces, or straight or round edges" }) };
+      const ok = type === "lock" ? true : pointy ? type === "coincident" || type === "distance" : type === "concentric" ? axes : type === "tangent" ? tangent : oriented;
+      return { type, ok, ...(ok ? {} : { why: pointy ? "A point is coincident with, or a distance from, a plane, an axis or a point" : type === "concentric" ? "Concentric takes two round faces or edges (or axes)" : type === "tangent" ? "Tangent takes a round face and a flat or round face (faces, not edges)" : "Pick flat or round faces, or straight or round edges" }) };
     }).sort((x, y) => (planes ? 0 : 0) + Number(y.ok) - Number(x.ok) || 0);
   }, [picks]);
 
@@ -969,6 +985,7 @@ export function useAssembly(o: AssemblyOptions) {
     planePicks,
     togglePlane,
     clearPlanePicks: () => setPlanePicks([]),
+    namedRefs,
     exploded,
     offsets,
     toggleExplode,

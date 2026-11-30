@@ -202,14 +202,14 @@ function mateRef(raw: unknown, at: string, c: Checker, components: AssemblyCompo
     c.fail(at, `must be { "component", "face" | "edge" | "datum" } (got ${describe(raw)})`);
     return null;
   }
-  c.keys(raw, at, ["component", "face", "edge", "datum"]);
+  c.keys(raw, at, ["component", "face", "edge", "datum", "node"]);
   if (typeof raw.component !== "string" || !components.some((k) => k.id === raw.component)) {
     c.fail(`${at}.component`, `must be a component of the assembly (${components.map((k) => k.id).join(", ") || "none"}; got ${describe(raw.component)})`);
     return null;
   }
-  const given = (["face", "edge", "datum"] as const).filter((k) => raw[k] !== undefined);
+  const given = (["face", "edge", "datum", "node"] as const).filter((k) => raw[k] !== undefined);
   if (given.length !== 1) {
-    c.fail(at, 'names one thing of the component: a "face" or "edge" selector, or a "datum" ("Top", "Front", "Right", "X", "Y", "Z", "Origin")');
+    c.fail(at, 'names one thing of the component: a "face" or "edge" selector, a "datum" ("Top", "Front", "Right", "X", "Y", "Z", "Origin", or a plane, axis or point feature of its part) or a "node" of its part');
     return null;
   }
   const ref: MateRef = { component: raw.component };
@@ -221,12 +221,19 @@ function mateRef(raw: unknown, at: string, c: Checker, components: AssemblyCompo
     const e = validateEdgeSelector(raw.edge, `${at}.edge`, c);
     if (!e) return null;
     ref.edge = e;
-  } else {
-    if (!MATE_DATUMS.includes(raw.datum as never)) {
-      c.fail(`${at}.datum`, `must be ${MATE_DATUMS.map((d) => `"${d}"`).join(", ")} (got ${describe(raw.datum)})`);
+  } else if (raw.node !== undefined) {
+    if (typeof raw.node !== "string" || !raw.node) {
+      c.fail(`${at}.node`, `must be the name of a node of the part (got ${describe(raw.node)})`);
       return null;
     }
-    ref.datum = raw.datum as string;
+    ref.node = raw.node;
+  } else {
+    // A default plane, axis or the origin; or a datum feature of the part (found, or not, when the mate is solved).
+    if (typeof raw.datum !== "string" || !/^[A-Za-z_][\w-]*$/.test(raw.datum)) {
+      c.fail(`${at}.datum`, `must be ${MATE_DATUMS.map((d) => `"${d}"`).join(", ")} or a plane, axis or point feature of the part (got ${describe(raw.datum)})`);
+      return null;
+    }
+    ref.datum = raw.datum;
   }
   return ref;
 }

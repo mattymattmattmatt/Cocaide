@@ -138,6 +138,7 @@ function viewOf(kernel: OC, result: RebuildResult): RebuildView {
     edges: topo.edges,
     bodies,
     datums: result.datums,
+    ...(Object.keys(result.nodes).length ? { nodes: result.nodes } : {}),
     holes: result.holes,
     uses: result.uses,
   };

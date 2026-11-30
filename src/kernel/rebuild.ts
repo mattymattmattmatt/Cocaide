@@ -136,6 +136,8 @@ export interface RebuildResult {
   faceOrigins?: (string | null)[];
   /** The reference geometry the plane, axis and point features made, by feature id, in order. */
   datums: Record<string, Datum>;
+  /** The frame's nodes where they are (sketch-linked ones followed): an assembly mates to them. */
+  nodes: Record<string, Vec3>;
   /** Every warning of the features (the same text as their FeatureStatus.warnings), in order. */
   warnings: string[];
   /** By feature id: the features whose faces or edges its selectors matched (its parents through the part's geometry), in history order. */
@@ -243,6 +245,7 @@ function rebuildTraced(input: unknown, oc: OC, opts: RebuildOptions, trace: Prov
       name: v.name || "untitled",
       ...(faceOrigins ? { faceOrigins } : {}),
       datums: Object.fromEntries(datums),
+      nodes: v.nodes ?? {},
       warnings: features.flatMap((f) => f.warnings ?? []),
       uses: Object.fromEntries(usesBy),
       provenance: trace,

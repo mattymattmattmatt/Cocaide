@@ -358,7 +358,7 @@ export class AgentSession {
       const solid = r.solid;
       const topo = scoped((s) => {
         const f = describeFaces(this.oc, s, solid);
-        return { faces: f.infos, edges: describeEdges(this.oc, s, solid, f.faces).infos, holes: r.holes };
+        return { faces: f.infos, edges: describeEdges(this.oc, s, solid, f.faces).infos, holes: r.holes, datums: r.datums, ...(Object.keys(r.nodes ?? {}).length ? { nodes: r.nodes } : {}) };
       });
       if (this.partTopology.size > 24) this.partTopology.clear();
       this.partTopology.set(key, topo);

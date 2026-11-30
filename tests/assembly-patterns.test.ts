@@ -80,3 +80,34 @@ describe("found detailing the warehouse", () => {
     expect(out).toEqual([{ components: ["warehouse-1", "base-plate-1"], volume: 8219 }]);
   });
 });
+
+describe("mates to a part's nodes and datum features", () => {
+  it("a cleat's origin on the frame's node B, its Top plane on the frame's plane_1", async () => {
+    const { solveAssembly } = await import("../src/assembly/model");
+    const raw = {
+      parts: { cleat: block },
+      components: [{ id: "frame-1", part: "self", fixed: true }, { id: "cleat-1", part: "cleat", at: [100, 100, 100] }],
+      mates: [
+        { id: "coincident1", type: "coincident", a: { component: "cleat-1", datum: "Origin" }, b: { component: "frame-1", node: "B" } },
+      ],
+    };
+    const c = new Checker("document");
+    const a = validateAssembly(raw, c)!;
+    expect(c.errors).toEqual([]);
+    const views = new Map<string, unknown>([
+      ["self", { faces: [], edges: [], nodes: { B: [0, 0, 6000] }, datums: { plane_1: { kind: "plane", origin: [12000, 0, 0], normal: [1, 0, 0], xDir: [0, 1, 0] } } }],
+      ["cleat", { faces: [], edges: [] }],
+    ]);
+    const s = solveAssembly(a, views as never);
+    expect(s.mates.every((m) => m.ok)).toBe(true);
+    const t = s.placements.get("cleat-1")!.t;
+    expect(t.map((x) => Math.round(x * 1000) / 1000)).toEqual([0, 0, 6000]);
+    // A datum feature of the part, and a node it doesn't have.
+    const b = validateAssembly({ ...raw, mates: [{ id: "distance1", type: "distance", value: 50, aligned: true, a: { component: "cleat-1", datum: "Right" }, b: { component: "frame-1", datum: "plane_1" } }] }, new Checker("document"))!;
+    const s2 = solveAssembly(b, views as never);
+    expect(s2.mates[0].ok).toBe(true);
+    expect(Math.round(s2.placements.get("cleat-1")!.t[0] * 1000) / 1000).toBe(11950);
+    const bad = validateAssembly({ ...raw, mates: [{ ...raw.mates[0], b: { component: "frame-1", node: "Z9" } }] }, new Checker("document"))!;
+    expect(solveAssembly(bad, views as never).mates[0].problem).toMatch(/no node "Z9" \(nodes: B\)/);
+  });
+});

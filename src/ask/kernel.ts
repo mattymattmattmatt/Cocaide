@@ -4,7 +4,7 @@
 
 import { projectAllViews, type AssemblyPartInfo } from "../kernel/assemblyViews";
 import { geometryKey } from "../doc/drawing";
-import type { SketchEntity } from "../doc/types";
+import type { SketchEntity, Vec3 } from "../doc/types";
 import type { Datum } from "../features/datum";
 import type { EdgeInfo, FaceInfo, FeatureStatus, Measurements } from "../kernel";
 import { specKey, type KeyCache, type ProjectedView, type ViewSpec } from "../kernel/drawingViews";
@@ -38,6 +38,9 @@ export interface PartTopology {
   /** Per face: the feature that first made it. */
   faceOrigins: (string | null)[];
   holes?: { diameter: number; thread?: { major: number; designation: string } }[];
+  /** Its plane, axis and point features, and its frame's nodes, where they are: an assembly's mates can hold them. */
+  datums?: Record<string, Datum>;
+  nodes?: Record<string, Vec3>;
 }
 
 export type SelectResult =
@@ -135,7 +138,7 @@ export class LocalKernel implements KernelPort {
     const topo = topologyOf(this.oc(), r.solid, r.bodies);
     r.label(topo);
     const holes = (r as unknown as { holes?: PartTopology["holes"] }).holes;
-    return { ...topo, faceOrigins: r.faceOrigins ?? [], ...(holes ? { holes } : {}) };
+    return { ...topo, faceOrigins: r.faceOrigins ?? [], ...(holes ? { holes } : {}), datums: r.datums, ...(Object.keys(r.nodes ?? {}).length ? { nodes: r.nodes } : {}) };
   }
 
   async select(doc: unknown, selector: unknown): Promise<SelectResult> {
