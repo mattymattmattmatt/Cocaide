@@ -199,3 +199,19 @@ describe("opposite-hand mirrors", () => {
     expect(bom.items.map((r) => [r.description, r.quantity])).toEqual([["cleat", 1], ["cleat (opposite hand)", 1]]);
   });
 });
+
+describe("fasteners", () => {
+  it("a fastener's overlap with a member is expected; two members overlapping still clash", async () => {
+    const { sortClashes } = await import("../src/assembly/features");
+    const bolt = { version: 1, units: "mm", name: "M12 bolt", properties: { fastener: true }, features: [] };
+    const asm = { parts: { bolt, cleat: block }, components: [{ id: "frame-1", part: "self" }, { id: "bolt-1", part: "bolt" }, { id: "cleat-1", part: "cleat" }] } as never;
+    const out = sortClashes(asm, [
+      { components: ["frame-1", "bolt-1"], volume: 226, depth: 1.9 },
+      { components: ["frame-1", "cleat-1"], volume: 500, depth: 3 },
+    ], () => undefined);
+    expect(out).toEqual([
+      { components: ["frame-1", "bolt-1"], volume: 226, expected: "a fastener through a member whose hole isn't modelled" },
+      { components: ["frame-1", "cleat-1"], volume: 500 },
+    ]);
+  });
+});

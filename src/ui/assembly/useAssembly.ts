@@ -785,7 +785,7 @@ export function useAssembly(o: AssemblyOptions) {
       });
       setClashes(sorted);
       const real = sorted.filter((c) => !c.expected).length;
-      o.notice(real ? `${real} pair${real === 1 ? "" : "s"} of components overlap: see the list in Properties.` : sorted.length ? "No components clash (the overlaps listed are expected: bolts in tapped holes)." : "No components overlap.", real ? "error" : "info");
+      o.notice(real ? `${real} pair${real === 1 ? "" : "s"} of components overlap: see the list in Properties.` : sorted.length ? "No components clash (the overlaps listed are expected: bolts in tapped holes, fasteners through undrilled members)." : "No components overlap.", real ? "error" : "info");
     } finally {
       setBusy(null);
     }

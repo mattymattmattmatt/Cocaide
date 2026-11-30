@@ -185,13 +185,19 @@ export function sortClashes(asm: Assembly, clashes: { components: [string, strin
       const thread = hole.t.holes?.find((h) => h.thread && Math.abs(h.diameter - 2 * hole.c.radius) < 1e-3)?.thread;
       return !!thread && Math.abs(thread.major - 2 * boss.c.radius) < 0.3;
     });
+  // Fasteners (a part whose properties say "fastener": true): a bolt through a cold-formed purlin's web, whose hole the
+  // purlin as modelled doesn't have, is expected, not a clash.
+  const fastenerParts = new Set(Object.entries(asm.parts ?? {}).filter(([, d]) => (d as { properties?: { fastener?: unknown } }).properties?.fastener === true).map(([k]) => k));
+  const fastener = (id: string) => fastenerParts.has(asm.components.find((k) => k.id === id)?.part ?? "");
   return clashes
     // Touching: a speck, or a sliver a hundredth of a millimetre thick where flat faces lie on each other (a cleat on a
     // purlin's web, over its whole face, comes out a few mm³ by the numbers).
     .filter((c) => c.volume >= 0.01 && !(c.depth !== undefined && c.depth < 0.01))
     .map((x) => {
       const c = { components: x.components, volume: x.volume };
-      return threaded(c.components[0], c.components[1]) ? { ...c, expected: "a bolt in its tapped hole (the thread is cosmetic)" } : c;
+      if (threaded(c.components[0], c.components[1])) return { ...c, expected: "a bolt in its tapped hole (the thread is cosmetic)" };
+      if (fastener(c.components[0]) !== fastener(c.components[1])) return { ...c, expected: "a fastener through a member whose hole isn't modelled" };
+      return c;
     });
 }
 
