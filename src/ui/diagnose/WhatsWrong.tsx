@@ -93,12 +93,12 @@ export function WhatsWrong({ problems, shown, onShow, onFix, onClose }: Props) {
 }
 
 /** The top bar's badge: the count of errors and warnings; a click opens What's wrong. */
-export function ProblemBadge({ problems, open, onClick }: { problems: Problem[]; open: boolean; onClick(): void }) {
+export function ProblemBadge({ problems, open, onClick, pending = false }: { problems: Problem[]; open: boolean; onClick(): void; pending?: boolean }) {
   const n = problemCounts(problems);
   const state = n.errors ? "errors" : n.warnings ? "warnings" : n.fragile ? "fragile" : "clean";
   const text = n.errors || n.warnings ? `${n.errors ? `${n.errors} error${n.errors === 1 ? "" : "s"}` : ""}${n.errors && n.warnings ? " · " : ""}${n.warnings ? `${n.warnings} warning${n.warnings === 1 ? "" : "s"}` : ""}` : n.fragile ? `${n.fragile} fragile` : "All good";
   return (
-    <button className={`problem-badge ${state}`} aria-pressed={open} onClick={onClick} title="What's wrong: every error and warning of the rebuild, with one-click fixes" data-testid="whats-wrong-badge" data-errors={n.errors} data-warnings={n.warnings}>
+    <button className={`problem-badge ${state}${pending ? " pending" : ""}`} aria-pressed={open} onClick={onClick} title={pending ? "Rebuilding: this is the last rebuild's result until the new one comes in" : "What's wrong: every error and warning of the rebuild, with one-click fixes"} data-pending={pending || undefined} data-testid="whats-wrong-badge" data-errors={n.errors} data-warnings={n.warnings}>
       <Icon name={n.errors ? "alert" : n.warnings ? "warning" : "check"} size={15} />
       <span>{text}</span>
     </button>

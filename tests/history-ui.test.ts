@@ -109,6 +109,22 @@ describe("What's wrong", () => {
     expect(list.map((p) => [p.severity, p.message])).toEqual([["error", "parameters.x: bad"]]);
   });
 
+  it("bodies that overlap are a warning on the later feature that made them; faces that only touch aren't", () => {
+    const d = { version: 1, units: "mm", name: "t", features: [
+      { id: "rail_5", op: "member", newBody: "rail_5" }, { id: "brace_1", op: "member" }, { id: "pattern_5", op: "linearPattern" },
+    ] } as unknown as RawDocument;
+    const v = { ...view([{ id: "rail_5", op: "member", ok: true }, { id: "brace_1", op: "member", ok: true }]), measurements: { interference: [
+      { bodies: ["rail_5", "brace_1"], volume: 1239, depth: 6.2 },
+      { bodies: ["rail_5_2", "brace_1_2_mirror"], volume: 1239, depth: 6.2 },
+      { bodies: ["cleat", "rail_5"], volume: 3.9, depth: 0.0002 },
+    ] } } as unknown as RebuildView;
+    const list = diagnose(d, v);
+    expect(list.map((p) => [p.severity, p.feature, p.message])).toEqual([
+      ["warning", "brace_1", "bodies rail_5 and brace_1 overlap by 1239 mm³"],
+      ["warning", "brace_1", "bodies rail_5_2 and brace_1_2_mirror overlap by 1239 mm³"],
+    ]);
+  });
+
   it("which selector an error is about; where a selector was last seen", () => {
     const f = { id: "x", op: "extrude", upTo: { face: { type: "planar", normal: [0, 0, 1], pick: "all", near: [1, 2, 3] } }, faces: [{ type: "planar", normal: [1, 0, 0], pick: "all" }] };
     expect(brokenSelector(f, "upTo.face: selector matched 0 faces")?.path).toBe("upTo.face");

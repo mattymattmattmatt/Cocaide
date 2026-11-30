@@ -647,7 +647,10 @@ export function App() {
         }
       } catch (e) {
         // A rebuild a newer one overtook is not an error: the newer one is on its way.
-        if (ticket === latest.current && !(e instanceof SupersededError)) setNotice({ kind: "error", text: `Rebuild crashed: ${(e as Error).message}` });
+        if (ticket === latest.current && !(e instanceof SupersededError)) {
+          builtDoc.current = viewDoc;
+          setNotice({ kind: "error", text: `Rebuild crashed: ${(e as Error).message}` });
+        }
       } finally {
         if (ticket === latest.current) setBusy(false);
       }
@@ -3191,12 +3194,14 @@ export function App() {
     memberCmd?.lines.some((x) => x.sketch === hit.sketch && x.entity === hit.entity) ? "Click to take it out" : "Click to put a member on it";
 
   const dirty = d.text !== d.savedText;
+  // A change waiting for (or in) its rebuild: what's shown is the last rebuild's, so it says so.
+  const pending = busy || (viewDoc !== null && kernelState.phase === "ready" && builtDoc.current !== null && builtDoc.current !== viewDoc);
   const status =
     kernelState.phase === "loading"
       ? "Loading OpenCascade…"
       : kernelState.phase === "failed"
         ? kernelState.message
-        : busy
+        : pending
           ? "Rebuilding…"
           : !parsed.ok
             ? "JSON has a syntax error"
@@ -3297,7 +3302,7 @@ export function App() {
       {stairOpen && <StairDialog onAdd={addStair} onClose={() => setStairOpen(false)} />}
       {wallOpen && <WallFrameDialog onAdd={addWall} onClose={() => setWallOpen(false)} />}
       <div
-        className={`app${dragging ? " dragging" : ""}${sketch ? " sketching" : ""}${locked ? " bridge-locked" : ""}`}
+        className={`app${pending ? " rebuilding" : ""}${dragging ? " dragging" : ""}${sketch ? " sketching" : ""}${locked ? " bridge-locked" : ""}`}
         onDragOver={(e) => {
           if (!e.dataTransfer.types.includes("Files")) return;
           e.preventDefault();
@@ -3410,7 +3415,7 @@ export function App() {
           <div className="units" title="Units: millimetres (metric). Lengths in mm, angles in degrees, mass in kg." data-testid="units">
             mm
           </div>
-          {view && !sketch && mode === "model" && <ProblemBadge problems={problems} open={whatsWrongOpen} onClick={() => setWhatsWrongOpen((o) => !o)} />}
+          {view && !sketch && mode === "model" && <ProblemBadge problems={problems} pending={pending} open={whatsWrongOpen} onClick={() => setWhatsWrongOpen((o) => !o)} />}
           <button className="icon-only history-open" aria-label="Undo history" aria-pressed={historyOpen} title="Undo history: every step, by name; click one to go back to it" onClick={() => setHistoryOpen((o) => !o)} data-testid="history-open">
             <Icon name="history" />
           </button>

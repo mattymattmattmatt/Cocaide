@@ -62,7 +62,7 @@ describe("a part of named bodies", () => {
   it("reports the overlap when one body is pushed into another", () => {
     // A thicker base: the upright still stands at 8, so 2 mm of it is inside the base.
     const doc = must(apply(stand, { type: "setParameter", name: "base_t", value: 10 }));
-    expect(built(doc).interference).toEqual([{ bodies: ["base", "upright"], volume: 120 * 8 * 2 }]);
+    expect(built(doc).interference).toEqual([{ bodies: ["base", "upright"], volume: 120 * 8 * 2, depth: expect.closeTo((2 * 120 * 8 * 2) / (2 * (120 * 8 + 120 * 2 + 8 * 2)), 3) }]);
   });
 
   it("a hole scoped to the base leaves the upright whole; unscoped, it drills every body it reaches", () => {

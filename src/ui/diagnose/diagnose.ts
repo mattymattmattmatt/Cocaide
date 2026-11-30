@@ -126,6 +126,28 @@ export function diagnose(doc: RawDocument | null, view: RebuildView | null): Pro
       });
     }
   }
+  // Bodies of the part that overlap (a rod through a girt): a warning on the later of the features that made them.
+  // Faces lying on each other (a sliver a hair thick) touch; they aren't listed.
+  const order = new Map(doc.features.map((f, i) => [String(f.id), i]));
+  const maker = (body: string): string | undefined => {
+    const f = doc.features.find((g) => g.newBody === body) ?? doc.features.find((g) => g.id === body);
+    if (f) return String(f.id);
+    // A pattern's or a mirror's copy (brace_1_2, brace_1_mirror): the feature it is named after, else none.
+    const base = body.replace(/(_\d+|_mirror)$/, "");
+    return base !== body ? maker(base) : undefined;
+  };
+  for (const c of view.measurements?.interference ?? []) {
+    if (c.volume < 0.01 || (c.depth !== undefined && c.depth < 0.01)) continue;
+    const owners = c.bodies.map(maker).filter((x): x is string => !!x);
+    const feature = owners.sort((a, b) => (order.get(b) ?? 0) - (order.get(a) ?? 0))[0];
+    warnings.push({
+      key: `overlap:${c.bodies.join(":")}`,
+      ...(feature ? { feature, op: String(raw.get(feature)?.op ?? "") } : {}),
+      severity: "warning",
+      message: `bodies ${c.bodies[0]} and ${c.bodies[1]} overlap by ${Math.round(c.volume * 1000) / 1000} mm³`,
+      fixes: feature ? FEATURE_FIXES : [],
+    });
+  }
   const header = view.errors.filter((e) => e.startsWith("document:") && !e.startsWith("document: no solid"));
   const doc_ = header.map((message, i): Problem => ({ key: `document:${i}`, severity: "error", message: message.replace(/^document: /, ""), fixes: [] }));
   return [...doc_, ...errors, ...warnings, ...fragile];

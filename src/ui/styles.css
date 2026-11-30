@@ -2744,3 +2744,7 @@ button.look-button:focus-visible { outline: 2px solid var(--accent); outline-off
 .asm-planes { display: flex; gap: 4px; padding: 2px 0 4px 22px; width: 100%; }
 .asm-planes button { font-size: 11px; padding: 1px 6px; border: 1px solid var(--border); border-radius: 4px; background: none; color: inherit; display: inline-flex; align-items: center; gap: 3px; }
 .asm-planes button.on { background: var(--accent-soft, #dbeafe); border-color: var(--accent, #2563eb); }
+
+/* A change waiting for its rebuild: the badge and the measured readouts are the last rebuild's. */
+.problem-badge.pending { opacity: 0.55; }
+.app.rebuilding .side .readout { opacity: 0.55; transition: opacity 0.2s; }

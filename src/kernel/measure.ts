@@ -188,7 +188,7 @@ export function measure(
     solids: countSubShapes(oc, s, shape, "solid"),
     faces: infos.length,
     bodies: measured,
-    interference: interference(oc, s, each),
+    interference: interference(oc, s, each, true),
     members: [],
   };
 }
