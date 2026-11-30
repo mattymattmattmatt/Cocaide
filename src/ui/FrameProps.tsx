@@ -6,6 +6,8 @@ import { CornerPanel, framesCorners } from "./weldment/CornerPanel";
 import type { Command, RawDocument } from "../doc/commands";
 import { nextId } from "../doc/commands";
 import type { MemberFeature, ProfileDef, Vec3 } from "../doc/types";
+import { memberFrame } from "../geom/member";
+import { sectionAt } from "../geom/section";
 import { memberAtNode, validateDocument } from "../doc/validate";
 import { framesOf } from "../weldment/sketchNodes";
 import type { RebuildView } from "../worker/protocol";
@@ -161,6 +163,16 @@ export function MemberProps({
       <Field label="Body">
         <TextInput value={body} onCommit={(name) => name !== body && rename(body, name)} testId="prop-body-name" />
       </Field>
+      {(() => {
+        const s = sectionLie(profile, String(f.size), from, to, Number(resolved.rotation ?? 0), f.along as { sketch?: string } | undefined, view);
+        return s ? (
+          <Field label="Section" hint="Which way the section's depth and width run in the model">
+            <span className={`readout${s.flat ? " error-text" : ""}`} data-testid="prop-member-section">
+              {s.text}
+            </span>
+          </Field>
+        ) : null;
+      })()}
       {measured && (
         <Field label="Measured">
           <span className="readout" data-testid="prop-member-measured">
@@ -199,6 +211,32 @@ function endWhere(p: Vec3 | null, q: Vec3 | null, value: unknown): string {
   }
   const words = [pos, node].filter(Boolean).join(", ");
   return words ? ` (${words})` : "";
+}
+
+/** A direction in words: the world axis it runs along ("+X"), or its two biggest parts ("X and Z") when it's tilted. */
+function axisWords(v: Vec3): string {
+  const k = [0, 1, 2].sort((a, b) => Math.abs(v[b]) - Math.abs(v[a]));
+  if (Math.abs(v[k[0]]) > 0.97) return `${v[k[0]] > 0 ? "+" : "−"}${"XYZ"[k[0]]}`;
+  return `${"XYZ"[k[0]]} and ${"XYZ"[k[1]]}`;
+}
+
+/**
+ * Which way a member's section lies: its depth and width as world directions; and, for a member on a sketch's line,
+ * whether its depth stands square to that sketch's plane (a portal's column or rafter turned flat, the weak way in
+ * its frame: Rotation 90 turns it), which is almost always a mistake.
+ */
+function sectionLie(profile: ProfileDef | undefined, size: string, from: Vec3 | null, to: Vec3 | null, rotation: number, along: { sketch?: string } | undefined, view: RebuildView | null): { text: string; flat: boolean } | null {
+  if (!profile || !from || !to || !Number.isFinite(rotation)) return null;
+  const r = sectionAt(profile, size);
+  if (!r.ok) return null;
+  const fr = memberFrame(from, to, rotation);
+  const [w, d] = r.props.envelope;
+  const overlay = along?.sketch ? view?.sketches?.find((k) => k.id === along.sketch) : undefined;
+  // A 2D sketch's plane (a 3D sketch has none to lie in).
+  const plane = overlay && !overlay.lines3d ? overlay.frame : undefined;
+  const flat = !!plane && Math.abs(fr.y[0] * plane.z[0] + fr.y[1] * plane.z[1] + fr.y[2] * plane.z[2]) > 0.97 && d > w * 1.2;
+  const text = `${r2(d)} deep along ${axisWords(fr.y)} · ${r2(w)} wide along ${axisWords(fr.x)}${flat ? " — its depth is square to its sketch's plane (turned flat in its frame): Rotation 90 stands it up" : ""}`;
+  return { text, flat };
 }
 
 /** The planes an end can be cut on: the default planes, then the part's plane features. */
