@@ -733,6 +733,11 @@ test("Mirror this component: its mirror image about the Right plane, listed unde
   await expect(page.getByTestId("asm-bom")).toContainText(/bracket\s*3/);
   const asm = (await savedDocument(page)).assembly as { mirrors: unknown[] };
   expect(asm.mirrors).toEqual([{ id: "mirror_1", components: [ids[1]], plane: "Right" }]);
+  // Opposite hand: the copy is the part reflected, its own line in the parts list.
+  await page.getByTestId("asm-mirror-mirror_1-opposite").check();
+  await expect(page.getByTestId("asm-bom")).toContainText("bracket (opposite hand)");
+  expect(((await savedDocument(page)).assembly as { mirrors: Record<string, unknown>[] }).mirrors[0]).toMatchObject({ hand: "opposite" });
+  await page.getByTestId("asm-mirror-mirror_1-opposite").uncheck();
   // About the Front plane instead: still three; deleting the mirror takes its copy.
   await page.getByTestId("asm-mirror-mirror_1-plane").selectOption("Front");
   await expect(page.getByTestId("asm-mirror-row-mirror_1")).toContainText("about Front");

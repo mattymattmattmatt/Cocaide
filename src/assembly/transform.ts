@@ -77,9 +77,16 @@ export function rotationOf(w: Vec3): Mat3 {
   ];
 }
 
-export function placementOf(k: { at?: Vec3; rotation?: Vec3 }): Placement {
-  return { R: fromEuler(k.rotation), t: k.at ? [...k.at] as Vec3 : [0, 0, 0] };
+export function placementOf(k: { at?: Vec3; rotation?: Vec3; reflect?: 0 | 1 | 2 }): Placement {
+  const R = fromEuler(k.rotation);
+  // An opposite-hand copy: its part reflected about its own plane square to that axis first (a reflection, not a turn).
+  if (k.reflect !== undefined) for (const row of R) row[k.reflect] = -row[k.reflect];
+  return { R, t: k.at ? [...k.at] as Vec3 : [0, 0, 0] };
 }
+
+/** Whether a placement reflects (an opposite-hand copy): its triangles wind the other way. */
+export const reflects = (R: Mat3) =>
+  R[0][0] * (R[1][1] * R[2][2] - R[1][2] * R[2][1]) - R[0][1] * (R[1][0] * R[2][2] - R[1][2] * R[2][0]) + R[0][2] * (R[1][0] * R[2][1] - R[1][1] * R[2][0]) < 0;
 
 /** A point of the component's part, in the assembly. */
 export function pointTo(p: Placement, v: Vec3): Vec3 {

@@ -23,19 +23,24 @@ export function assemblyBom(doc: Record<string, unknown>, parts: Record<string, 
   const asm = (Array.isArray(raw.patterns) && raw.patterns.length) || (Array.isArray(raw.mirrors) && raw.mirrors.length) ? expandPatterns(raw, documentParameters(doc)).assembly : raw;
   const order: string[] = [];
   const byPart = new Map<string, string[]>();
+  // An opposite-hand copy is a part of its own (made the other way round): "part (opposite hand)".
+  const OPPOSITE = "\u0000opposite";
   for (const k of asm.components) {
-    if (!byPart.has(k.part)) {
-      order.push(k.part);
-      byPart.set(k.part, []);
+    const key = k.reflect !== undefined ? `${k.part}${OPPOSITE}` : k.part;
+    if (!byPart.has(key)) {
+      order.push(key);
+      byPart.set(key, []);
     }
-    byPart.get(k.part)!.push(k.id);
+    byPart.get(key)!.push(k.id);
   }
-  const items: CutItem[] = order.map((key, n) => {
+  const items: CutItem[] = order.map((entry, n) => {
+    const opposite = entry.endsWith(OPPOSITE);
+    const key = opposite ? entry.slice(0, -OPPOSITE.length) : entry;
     const d = (partDocument(doc, key) ?? {}) as Record<string, unknown>;
     const props = (typeof d.properties === "object" && d.properties ? d.properties : {}) as Record<string, unknown>;
-    const name = partName(doc, key);
+    const name = `${partName(doc, key)}${opposite ? " (opposite hand)" : ""}`;
     const str = (v: unknown) => (typeof v === "string" ? v : "");
-    const ids = byPart.get(key)!;
+    const ids = byPart.get(entry)!;
     const info = parts[key];
     const material = info?.material || str((d.material as Record<string, unknown> | undefined)?.name);
     const each = info?.massKg ?? 0;

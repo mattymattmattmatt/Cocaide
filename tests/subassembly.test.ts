@@ -126,6 +126,29 @@ describe("sub-assemblies in the kernel", () => {
     expect(r[0].depth).toBeCloseTo((2 * 25 * 50 * 50) / 10000, 1);
   }, 120000);
 
+  it("an opposite-hand copy: a reflected placement builds a valid solid of the same volume, the mirror image", async () => {
+    const { placementOf } = await import("../src/assembly/transform");
+    const { mirrorPlacement } = await import("../src/assembly/patterns");
+    // An L-shaped (handed) part: a 50 × 50 × 10 block with a 10 × 10 × 40 post at its x = 0, y = 0 corner.
+    const ell = { version: 1, units: "mm", name: "ell", features: [...block("a", 50, 50, 10).features, ...block("b", 10, 10, 50).features.map((f: Record<string, unknown>) => ({ ...f, id: `${f.id}2` , ...(f.op === "extrude" ? { sketch: "s2" } : {}) }))].map((f: Record<string, unknown>) => (f.id === "s2" ? { ...f, plane: { type: "datum", normal: [0, 0, 1], origin: [0, 0, 0] } } : f)) };
+    const k = { at: [100, 0, 0] as [number, number, number], rotation: [0, 0, 0] as [number, number, number] };
+    const { axis, ...m } = mirrorPlacement(k, [0, 0, 0], [1, 0, 0]);
+    const P = placementOf({ ...m, reflect: axis });
+    const r = scoped((s) => assemblyInterference(oc, s, { ell }, [
+      { id: "orig", part: "ell", ...placementOf(k) },
+      { id: "copy", part: "ell", R: P.R, t: P.t },
+    ]));
+    // The two are each other's mirror image across x = 0, apart: nothing shared.
+    expect(r).toEqual([]);
+    const both = scoped((s) => assemblyInterference(oc, s, { ell }, [
+      { id: "copy", part: "ell", R: P.R, t: P.t },
+      { id: "probe", part: "ell", R: [[-1, 0, 0], [0, 1, 0], [0, 0, 1]], t: [-100, 0, 0] },
+    ]));
+    // The same reflection by hand: they coincide whole (a 50·50·10 block and the post's 40 above it).
+    expect(both).toHaveLength(1);
+    expect(both[0].volume).toBeCloseTo(50 * 50 * 10 + 10 * 10 * 40, 0);
+  }, 120000);
+
   it("two blocks face to face share next to nothing, and that little is a hair thick", () => {
     const parts = { a: block("a", 120, 10, 150), b: block("b", 50, 50, 50) };
     const r = scoped((s) => assemblyInterference(oc, s, parts, [

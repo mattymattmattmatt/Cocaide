@@ -291,6 +291,35 @@ export function useAssembly(o: AssemblyOptions) {
 
   const insertSelf = () => insert(SELF, typeof doc?.name === "string" ? doc.name : "part");
 
+  /**
+   * A component's Position or Rotation typed in: numbers, or =expressions of the part's parameters (worked out now, kept
+   * in the file, so the component follows them).
+   */
+  const placeComponent = (id: string, key: "at" | "rotation", values: (number | string)[]) => {
+    const params = documentParameters(doc);
+    const nums: number[] = [];
+    const kept: ({ e: string; v: number } | null)[] = [];
+    for (const v of values) {
+      const s = typeof v === "string" ? v.trim() : v;
+      if (typeof s === "string" && s.startsWith("=")) {
+        const n = numberOf(s, params);
+        if (!Number.isFinite(n)) return void o.notice(`${s}: doesn't work out (the part's parameters and dimensions can be used)`, "error");
+        nums.push(n);
+        kept.push({ e: s, v: n });
+      } else {
+        const n = Number(s);
+        if (!Number.isFinite(n)) return void o.notice(`${String(v)} isn't a number`, "error");
+        nums.push(n);
+        kept.push(null);
+      }
+    }
+    const k = base().components.find((c) => c.id === id);
+    if (!k) return;
+    const exprs = { ...(k.exprs ?? {}), [key]: kept.some(Boolean) ? kept : undefined };
+    const keep = exprs.at || exprs.rotation ? { exprs: clean(exprs) } : { exprs: undefined };
+    editComponent(id, { [key]: nums as Vec3, ...keep }, `${key === "at" ? "Move" : "Turn"} ${id}`);
+  };
+
   /** Another of a component: its part, turned as it is, a little along X from it (not fixed, no mates), selected. */
   const duplicate = (id: string) => {
     const a = base();
@@ -1068,6 +1097,7 @@ export function useAssembly(o: AssemblyOptions) {
     pick,
     insertSelf,
     duplicate,
+    placeComponent,
     insertFile,
     meshInfo,
     setMeshSize,

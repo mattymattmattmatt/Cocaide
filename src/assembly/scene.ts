@@ -8,7 +8,7 @@ import type { Vec3 } from "../doc/types";
 import type { MeshData } from "../kernel/mesh";
 import type { EdgeInfo, FaceInfo } from "../kernel/topology";
 import type { RebuildView } from "../worker/protocol";
-import { apply, pointTo, type Placement } from "./transform";
+import { apply, pointTo, type Placement, reflects } from "./transform";
 
 export interface SceneComponent {
   id: string;
@@ -67,7 +67,9 @@ export function composeScene(components: SceneComponent[], name = "assembly"): A
       else for (let i = 0; i < m.positions.length / 3; i++) uvs.push(0, 0);
     }
     if (v.textures) Object.assign(textures, v.textures);
-    for (let i = 0; i < m.indices.length; i++) indices.push(m.indices[i] + vertexBase);
+    // Reflected (an opposite-hand copy): each triangle the other way round, so its faces still face out.
+    if (reflects(P.R)) for (let i = 0; i + 2 < m.indices.length; i += 3) indices.push(m.indices[i] + vertexBase, m.indices[i + 2] + vertexBase, m.indices[i + 1] + vertexBase);
+    else for (let i = 0; i < m.indices.length; i++) indices.push(m.indices[i] + vertexBase);
     for (const r of m.faceRanges) faceRanges.push({ start: r.start + indexBase, count: r.count });
     for (let i = 0; i < m.edges.length; i += 3) {
       const p = pointTo(P, [m.edges[i], m.edges[i + 1], m.edges[i + 2]]);

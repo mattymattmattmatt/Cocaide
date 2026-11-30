@@ -580,8 +580,10 @@ function AssemblyProps({ a, onEditPart }: { a: AssemblyWorkspace; onEditPart?: (
   }
   if (k) {
     const mesh = a.meshInfo(k.part);
-    const at = (k.at ?? [0, 0, 0]) as Vec3;
-    const rot = (k.rotation ?? [0, 0, 0]) as Vec3;
+    // Shown as written: a coordinate given as an =expression shows it while it still holds.
+    const shown = (now: Vec3, kept: ({ e: string; v: number } | null)[] | undefined) => now.map((v, j) => (kept?.[j] && Math.abs(kept[j]!.v - v) < 1e-6 ? kept[j]!.e : v));
+    const at = shown((k.at ?? [0, 0, 0]) as Vec3, k.exprs?.at);
+    const rot = shown((k.rotation ?? [0, 0, 0]) as Vec3, k.exprs?.rotation);
     sections.push(
       <section key="comp" className="asm-section" data-testid="asm-component-props">
         <h3>{k.id}</h3>
@@ -612,10 +614,10 @@ function AssemblyProps({ a, onEditPart }: { a: AssemblyWorkspace; onEditPart?: (
           Fixed (mates move the others to it)
         </label>
         <Field label="Position" unit="mm">
-          <Vec3Input value={at} onCommit={(v) => a.editComponent(k.id, { at: v.map(Number) as Vec3 }, `Move ${k.id}`)} testId="asm-prop-at" />
+          <Vec3Input value={at} onCommit={(v) => a.placeComponent(k.id, "at", v)} testId="asm-prop-at" />
         </Field>
         <Field label="Rotation" unit="°">
-          <Vec3Input value={rot} onCommit={(v) => a.editComponent(k.id, { rotation: v.map(Number) as Vec3 }, `Turn ${k.id}`)} testId="asm-prop-rotation" />
+          <Vec3Input value={rot} onCommit={(v) => a.placeComponent(k.id, "rotation", v)} testId="asm-prop-rotation" />
         </Field>
         <PatternsOf a={a} id={k.id} />
         <ComponentLook a={a} id={k.id} />
@@ -1016,6 +1018,10 @@ function PatternsOf({ a, id }: { a: AssemblyWorkspace; id: string }) {
               </select>
             </Field>
             <Field label="Offset" unit="mm">{input(m.id, "offset", m.offset ?? 0, (t) => a.editMirror(m.id, { offset: val(t) }, `${m.id}: offset`))}</Field>
+            <label className="check" title="Each copy is its part reflected (a left-hand bracket for a right-hand one): exact for any part, listed as its own line in the parts list. Off: the same part turned, exact for a part symmetric about its middle">
+              <input type="checkbox" checked={m.hand === "opposite"} onChange={(e) => a.editMirror(m.id, { hand: e.target.checked ? "opposite" : undefined }, `${m.id}: ${e.target.checked ? "opposite hand" : "same part"}`)} data-testid={`asm-mirror-${m.id}-opposite`} />
+              Opposite hand (reflected part)
+            </label>
           </fieldset>
         ))}
       <button type="button" onClick={() => a.addMirror([id])} data-testid="asm-mirror-add" title="Its mirror image about a plane of the assembly (the other wall, the other slope): the same part, placed as its mirror; copies of its patterns too">

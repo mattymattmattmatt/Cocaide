@@ -111,6 +111,8 @@ export interface ComponentMirror {
   components: string[];
   plane: "Front" | "Top" | "Right";
   offset?: NumberOrExpr;
+  /** "opposite": each copy is its part reflected (a handed part: a left bracket for a right one), not the part turned. */
+  hand?: "opposite";
 }
 
 export interface ExplodeStep {
@@ -135,6 +137,19 @@ export interface AssemblyComponent {
   appearance?: Appearance;
   /** A pattern's copy (never written): the component it copies, and the pattern. */
   copyOf?: { component: string; pattern: string };
+  /**
+   * The =expressions `at` and `rotation` were written with (in the file they are the values themselves), each with what
+   * it worked out to: written back while the place still is that (moved by hand or by mates, it is a number again).
+   */
+  exprs?: { at?: (ExprValue | null)[]; rotation?: (ExprValue | null)[] };
+  /** A mirror's opposite-hand copy (never written): its part is drawn reflected about its own plane square to this axis. */
+  reflect?: 0 | 1 | 2;
+}
+
+/** An =expression and the number it worked out to. */
+export interface ExprValue {
+  e: string;
+  v: number;
 }
 
 export const MATE_TYPES = ["coincident", "distance", "parallel", "perpendicular", "angle", "concentric", "tangent", "lock"] as const;

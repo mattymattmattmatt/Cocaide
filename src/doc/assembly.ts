@@ -2,7 +2,7 @@
 // strictly, as the drawing is, and never in the way of the part: what is
 // wrong with it is listed as the assembly's errors. Pure.
 
-import { MATE_TYPES, type Assembly, type AssemblyComponent, type ExplodeStep, type ComponentPattern, type ComponentMirror, type NumberOrExpr, type Mate, type MateRef, type Vec3 } from "./types";
+import { MATE_TYPES, type Assembly, type AssemblyComponent, type ExplodeStep, type ComponentPattern, type ComponentMirror, type ExprValue, type NumberOrExpr, type Mate, type MateRef, type Vec3 } from "./types";
 import { Checker, checkAppearance, validateEdgeSelector, validateFaceSelector } from "./validate";
 import { evaluateWith, recordLookup } from "./expr";
 
@@ -42,18 +42,58 @@ export function validateAssembly(raw: unknown, c: Checker, params: Record<string
     raw.components.forEach((x, i) => {
       const at = `assembly.components[${i}]`;
       if (!isObject(x)) return c.fail(at, `must be a component { "id", "part", "at"?, "rotation"? } (got ${describe(x)})`);
+      // A component read before (its expressions kept beside their values) is checked as it was written.
+      if (isObject(x.exprs)) {
+        const ex = x.exprs as { at?: (ExprValue | null)[]; rotation?: (ExprValue | null)[] };
+        const back = (key: "at" | "rotation") => (Array.isArray(x[key]) && ex[key] ? (x[key] as unknown[]).map((v, j) => (ex[key]![j] ? ex[key]![j]!.e : v)) : x[key]);
+        const { exprs: _e, ...rest } = x;
+        void _e;
+        x = { ...rest, at: back("at"), rotation: back("rotation") };
+        if (x.at === undefined) delete x.at;
+        if (x.rotation === undefined) delete x.rotation;
+      }
       c.keys(x, at, ["id", "part", "at", "rotation", "fixed", "hidden", "transparent", "appearance"]);
       if (typeof x.id !== "string" || !/^[A-Za-z_][\w-]*$/.test(x.id)) return c.fail(`${at}.id`, `must be a name (letters, digits, _ and -; got ${describe(x.id)})`);
       if (components.some((k) => k.id === x.id)) return c.fail(`${at}.id`, `"${x.id}" is another component's id`);
       if (typeof x.part !== "string" || (x.part !== SELF && !(x.part in parts))) {
         return c.fail(`${at}.part`, `must be "${SELF}" (this part) or a key of assembly.parts (${Object.keys(parts).join(", ") || "none"}; got ${describe(x.part)})`);
       }
-      const vec = (key: "at" | "rotation"): Vec3 | undefined => (x[key] === undefined ? undefined : c.vec3(x, key, at));
+      // A coordinate or an angle may be an =expression of the part's parameters (a cleat at =eave+67.1*sin(pitch)).
+      const exprs: NonNullable<AssemblyComponent["exprs"]> = {};
+      const vec = (key: "at" | "rotation"): Vec3 | undefined => {
+        const v = x[key];
+        if (v === undefined) return undefined;
+        if (Array.isArray(v) && v.length === 3 && v.some(isExpression)) {
+          const out: number[] = [];
+          const kept: (ExprValue | null)[] = [];
+          for (const [j, item] of v.entries()) {
+            if (isExpression(item)) {
+              const r = evaluateWith(item, recordLookup(params));
+              if (!r.ok) {
+                c.fail(`${at}.${key}[${j}]`, `${item}: ${r.error}`);
+                return undefined;
+              }
+              out.push(r.value);
+              kept.push({ e: item, v: r.value });
+            } else if (typeof item === "number" && Number.isFinite(item)) {
+              out.push(item);
+              kept.push(null);
+            } else {
+              c.fail(`${at}.${key}[${j}]`, `must be a number or an =expression (got ${describe(item)})`);
+              return undefined;
+            }
+          }
+          exprs[key] = kept;
+          return out as Vec3;
+        }
+        return c.vec3(x, key, at);
+      };
       const comp: AssemblyComponent = { id: x.id, part: x.part };
       const place = vec("at");
       const turn = vec("rotation");
       if (place) comp.at = place;
       if (turn) comp.rotation = turn;
+      if (exprs.at || exprs.rotation) comp.exprs = exprs;
       for (const k of ["fixed", "hidden", "transparent"] as const) {
         if (x[k] === undefined) continue;
         if (typeof x[k] !== "boolean") c.fail(`${at}.${k}`, `must be true or false (got ${describe(x[k])})`);
@@ -191,14 +231,15 @@ export function validateAssembly(raw: unknown, c: Checker, params: Record<string
       raw.mirrors.forEach((x, i) => {
         const at = `assembly.mirrors[${i}]`;
         if (!isObject(x)) return c.fail(at, `must be a mirror { "id", "components", "plane", "offset"? } (got ${describe(x)})`);
-        c.keys(x, at, ["id", "components", "plane", "offset"]);
+        c.keys(x, at, ["id", "components", "plane", "offset", "hand"]);
+        if (x.hand !== undefined && x.hand !== "opposite") return c.fail(`${at}.hand`, `must be "opposite" (got ${describe(x.hand)}); leave it out for the part turned`);
         if (typeof x.id !== "string" || !x.id) return c.fail(`${at}.id`, `must be a name (got ${describe(x.id)})`);
         if (mirrors.some((q) => q.id === x.id) || patterns.some((q) => q.id === x.id) || components.some((k) => k.id === x.id)) return c.fail(`${at}.id`, `"${x.id}" is taken`);
         if (!Array.isArray(x.components) || !x.components.length || !x.components.every((id) => typeof id === "string" && components.some((k) => k.id === id)))
           return c.fail(`${at}.components`, `must be components of the assembly (got ${describe(x.components)})`);
         if (x.plane !== "Front" && x.plane !== "Top" && x.plane !== "Right") return c.fail(`${at}.plane`, `must be "Front", "Top" or "Right" (got ${describe(x.plane)})`);
         if (x.offset !== undefined && !numberOrExpr(x.offset)) return c.fail(`${at}.offset`, `must be a number or an =expression (got ${describe(x.offset)})`);
-        mirrors.push({ id: x.id, components: x.components as string[], plane: x.plane, ...(x.offset !== undefined && x.offset !== 0 ? { offset: x.offset as NumberOrExpr } : {}) });
+        mirrors.push({ id: x.id, components: x.components as string[], plane: x.plane, ...(x.offset !== undefined && x.offset !== 0 ? { offset: x.offset as NumberOrExpr } : {}), ...(x.hand === "opposite" ? { hand: "opposite" as const } : {}) });
       });
   }
   return { ...(Object.keys(parts).length ? { parts } : {}), components, ...(mates.length ? { mates } : {}), ...(explode.length ? { explode } : {}), ...(patterns.length ? { patterns } : {}), ...(mirrors.length ? { mirrors } : {}) };
@@ -271,6 +312,15 @@ export function nextMateId(assembly: Assembly | undefined, type: string): string
 
 /** The assembly to write: a mate worked out from an =expression keeps the expression as its value. */
 export function writtenAssembly(asm: Assembly): Assembly {
-  if (!asm.mates?.some((m) => m.expr !== undefined)) return asm;
-  return { ...asm, mates: asm.mates.map(({ expr, ...m }) => (expr !== undefined ? ({ ...m, value: expr } as unknown as Mate) : m)) };
+  const mates = asm.mates?.some((m) => m.expr !== undefined);
+  const comps = asm.components.some((k) => k.exprs);
+  if (!mates && !comps) return asm;
+  // A coordinate keeps its expression while it is still what the expression gave; moved, it is the number it is now.
+  const back = (now: Vec3 | undefined, kept: (ExprValue | null)[] | undefined): (number | string)[] | undefined =>
+    now && kept ? now.map((v, j) => (kept[j] && Math.abs(kept[j]!.v - v) < 1e-6 ? kept[j]!.e : v)) : now;
+  return {
+    ...asm,
+    components: asm.components.map(({ exprs, ...k }) => (exprs ? ({ ...k, ...(k.at ? { at: back(k.at, exprs.at) } : {}), ...(k.rotation ? { rotation: back(k.rotation, exprs.rotation) } : {}) } as unknown as AssemblyComponent) : k)),
+    ...(asm.mates ? { mates: asm.mates.map(({ expr, ...m }) => (expr !== undefined ? ({ ...m, value: expr } as unknown as Mate) : m)) } : {}),
+  };
 }

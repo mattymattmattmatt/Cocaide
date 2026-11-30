@@ -149,3 +149,53 @@ describe("component mirrors", () => {
     expect(assemblyBom(doc as never)!.items[0].quantity).toBe(6);
   });
 });
+
+describe("component positions as =expressions", () => {
+  it("a cleat at =eave+67.1*sin(pitch), turned =-pitch: worked out, kept in the file, a number again once moved", async () => {
+    const { writtenAssembly } = await import("../src/doc/assembly");
+    const raw = { parts: { cleat: block }, components: [{ id: "cleat-1", part: "cleat", at: ["=67.1*cos(pitch)", -60, "=eave+67.1*sin(pitch)"], rotation: ["=-pitch", 0, 90], fixed: true }] };
+    const c = new Checker("document");
+    const a = validateAssembly(raw, c, { eave: 6000, pitch: 10 })!;
+    expect(c.errors).toEqual([]);
+    expect(a.components[0].at!.map((v) => Math.round(v * 100) / 100)).toEqual([66.08, -60, 6011.65]);
+    expect(a.components[0].rotation).toEqual([-10, 0, 90]);
+    expect(writtenAssembly(a).components[0]).toMatchObject({ at: ["=67.1*cos(pitch)", -60, "=eave+67.1*sin(pitch)"], rotation: ["=-pitch", 0, 90] });
+    expect(writtenAssembly(a).components[0]).not.toHaveProperty("exprs");
+    // A steeper roof: the same file, the cleat follows.
+    expect(validateAssembly(writtenAssembly(a), new Checker("document"), { eave: 6000, pitch: 15 })!.components[0].rotation).toEqual([-15, 0, 90]);
+    // Read again as the tools do (the expressions beside the values): the same.
+    expect(validateAssembly(a, new Checker("document"), { eave: 6000, pitch: 10 })!.components[0].exprs?.at?.[2]?.e).toBe("=eave+67.1*sin(pitch)");
+    // Moved to a number: written as that number.
+    const moved = { ...a, components: [{ ...a.components[0], at: [70, -60, 6011.65] as [number, number, number] }] };
+    expect((writtenAssembly(moved).components[0].at as unknown[])[0]).toBe(70);
+    const bad = new Checker("document");
+    validateAssembly({ ...raw, components: [{ id: "c", part: "cleat", at: ["=nope", 0, 0] }] }, bad, {});
+    expect(bad.errors.join()).toMatch(/components\[0\]\.at\[0\]/);
+  });
+});
+
+describe("opposite-hand mirrors", () => {
+  it("each copy is its part reflected: the exact mirror image of any (handed) part, its own line in the parts list", async () => {
+    const { placementOf, pointTo } = await import("../src/assembly/transform");
+    const raw = {
+      parts: { cleat: block },
+      components: [{ id: "bracket-1", part: "cleat", at: [100, 20, 30], rotation: [0, 30, 45] }],
+      mirrors: [{ id: "mirror_1", components: ["bracket-1"], plane: "Right", offset: 500, hand: "opposite" }],
+    };
+    const c = new Checker("document");
+    const a = validateAssembly(raw, c)!;
+    expect(c.errors).toEqual([]);
+    const { assembly } = expandPatterns(a, {});
+    const [orig, copy] = assembly.components;
+    expect(copy).toMatchObject({ id: "bracket-1-m", reflect: expect.any(Number) });
+    // Every point of the part, placed: the copy's is the original's reflected across x = 500.
+    for (const p of [[0, 0, 0], [37, -5, 12], [-20, 40, 3]] as [number, number, number][]) {
+      const o = pointTo(placementOf(orig), p);
+      const m = pointTo(placementOf(copy), p);
+      expect(m.map((v) => Math.round(v * 1e6) / 1e6)).toEqual([1000 - o[0], o[1], o[2]].map((v) => Math.round(v * 1e6) / 1e6));
+    }
+    const doc = { version: 1, units: "mm", name: "w", features: [], assembly: raw };
+    const bom = assemblyBom(doc as never)!;
+    expect(bom.items.map((r) => [r.description, r.quantity])).toEqual([["cleat", 1], ["cleat (opposite hand)", 1]]);
+  });
+});

@@ -64,7 +64,7 @@ export const mirrorId = (component: string) => `${component}-m`;
  * mirror's normal (through `centre`, its box's middle), so a part symmetric about that middle plane lands exactly on
  * its mirror image.
  */
-export function mirrorPlacement(k: Pick<AssemblyComponent, "at" | "rotation">, q: Vec3, n: Vec3, centre: Vec3 = [0, 0, 0]): { at: Vec3; rotation: Vec3 } {
+export function mirrorPlacement(k: Pick<AssemblyComponent, "at" | "rotation">, q: Vec3, n: Vec3, centre: Vec3 = [0, 0, 0]): { at: Vec3; rotation: Vec3; axis: 0 | 1 | 2 } {
   const P = placementOf(k);
   const local = apply([[P.R[0][0], P.R[1][0], P.R[2][0]], [P.R[0][1], P.R[1][1], P.R[2][1]], [P.R[0][2], P.R[1][2], P.R[2][2]]] as Mat3, n);
   const ax = [0, 1, 2].reduce((b, i) => (Math.abs(local[i]) > Math.abs(local[b]) ? i : b), 0);
@@ -79,7 +79,7 @@ export function mirrorPlacement(k: Pick<AssemblyComponent, "at" | "rotation">, q
   const y = apply(P.R, s0).map((v, i) => v + P.t[i]) as Vec3;
   const qn = q[0] * n[0] + q[1] * n[1] + q[2] * n[2];
   const t = apply(M, y).map((v, i) => v + 2 * qn * n[i]) as Vec3;
-  return written({ R, t });
+  return { ...written({ R, t }), axis: ax as 0 | 1 | 2 };
 }
 
 /** A mirror's plane in the assembly: its point and unit normal; or why it can't be found. */
@@ -114,7 +114,10 @@ export function expandPatterns(asm: Assembly, params: Record<string, number>, ce
       if (!m.components.includes(original)) continue;
       const { fixed: _f, ...rest } = k;
       void _f;
-      copies.push({ ...rest, id: mirrorId(k.id), ...mirrorPlacement(k, pl.q, pl.n, centreOf?.(k.part)), copyOf: { component: original, pattern: m.id } });
+      // Opposite hand: the part reflected about its own plane through its origin (exact for any part); else the part
+      // turned about its middle (exact for one symmetric about that plane).
+      const { axis, ...place } = mirrorPlacement(k, pl.q, pl.n, m.hand === "opposite" ? [0, 0, 0] : centreOf?.(k.part));
+      copies.push({ ...rest, id: mirrorId(k.id), ...place, ...(m.hand === "opposite" ? { reflect: axis } : {}), copyOf: { component: original, pattern: m.id } });
     }
   }
   return { assembly: { ...expanded.assembly, components: [...all, ...copies] }, problems };
