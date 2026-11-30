@@ -117,6 +117,8 @@ export function frameEnds(members: FrameMember[], joints: JointFeature[], nodes:
     let failed: string | null = null;
     for (const q of ending) {
       if (targets.includes(q)) continue;
+      // An end cut on a plane of its own (a rod stopped at its cleat) is left to that cut, unless the joint lists it.
+      if ((side(q) === "start" ? q.f.cutStart : q.f.cutEnd) && !order?.includes(q)) continue;
       const dq = away(q);
       const cut: MemberEnd = { extend: 0, planes: [], joint: j.id };
       for (const t of before(q)) {
@@ -203,9 +205,14 @@ export function withPlaneCut(placed: PlacedSection, f: MemberFeature, ends: Memb
   const n0 = normalize3(plane.normal);
   const c = dot3(u, n0);
   if (Math.abs(c) < 0.05) throw new Error(`${label} runs along the member: its ${side === "start" ? "from" : "to"} end can't be cut on it`);
-  // The way to cut away is out of the member; the plane moved toward the member by the offset.
+  // The way to cut away is out of the member; the plane moved toward the member by the offset: toward its middle, so
+  // a plane behind the member's body (the Top plane, for a rod's head cut at =eave-25) moves up to it, as one beyond
+  // its end (a floor, a stringer's foot with a gap) moves in from there.
   const n = c > 0 ? n0 : scale3(n0, -1);
-  const point = sub3(plane.point, scale3(n, offset));
+  const mid = scale3(add3(f.from as Vec3, f.to as Vec3), 0.5);
+  const side0 = dot3(sub3(mid, plane.point), n0);
+  const toward = Math.abs(side0) > 1e-9 ? (side0 > 0 ? n0 : scale3(n0, -1)) : scale3(n, -1);
+  const point = add3(plane.point, scale3(toward, offset));
   const t = dot3(sub3(point, e), n) / Math.abs(c); // along u from the end to the plane
   // The section's far corner reaches the plane only that much further out when the plane is at an angle.
   const across = normalize3(sub3(n, scale3(u, dot3(n, u))));

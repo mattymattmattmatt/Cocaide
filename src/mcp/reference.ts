@@ -357,7 +357,7 @@ too): a purlin on a line at the rafters' eave point sits on their top with "alig
 "cutStart" / "cutEnd": { "to": <plane or flat face>, "offset"? } cut a member's from / to end on a plane ({ "datum": "Top" },
 a plane feature) or a flat face of a body made before it ({ "face": <selector> }): it is built on until its whole section
 reaches the plane and cut there (a stringer's foot level on the floor, its head plumb against a trimmer, a rafter's
-seat on a raked plate); "offset" leaves a gap toward the member. It works with the joint at that end.
+seat on a raked plate); "offset" moves the plane toward the member (a gap from a floor; from the Top plane up to a head height). A joint at that end leaves it to the cut unless the joint lists the member.
 { "id": "corner_A", "op": "joint", "node": "A", "type": "mitre", "members": ["DA", "AB"], "gap": 0 }
 { "id": "foot_A", "op": "joint", "node": "E", "type": "butt", "through": "EA" }
 { "id": "corner_C", "op": "joint", "node": "C", "type": "butt", "through": "rail_x", "order": ["rail_x", "rail_y", "post_3"] }

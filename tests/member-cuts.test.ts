@@ -54,6 +54,16 @@ describe("a member end cut on a plane", () => {
     expect(r.member!.angles.map((a: number) => Math.round(a * 10) / 10).sort()).toEqual([Math.round((90 - slope) * 10) / 10, Math.round(slope * 10) / 10].sort());
   });
 
+  it("a head cut on a plane behind the member: the Top plane moved up to it by the offset (a rod's head at =eave-25)", () => {
+    const r = built(stringer({ cutEnd: { to: { datum: "Top" }, offset: 600 } }));
+    expect(r.errors).toEqual([]);
+    expect(r.box!.max[2]).toBeCloseTo(600, 6);
+    // And a gap from a plane beyond the head still comes in from there: the head plane at x = 1000, 10 short.
+    const g = built(stringer({ cutEnd: { to: { datum: "head" }, offset: 10 } }));
+    expect(g.errors).toEqual([]);
+    expect(g.box!.max[0]).toBeCloseTo(990, 6);
+  });
+
   it("an offset leaves a gap: the foot 10 above the floor", () => {
     const r = built(stringer({ cutStart: { to: { datum: "Top" }, offset: 10 } }));
     expect(r.errors).toEqual([]);

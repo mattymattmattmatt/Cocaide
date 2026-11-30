@@ -2042,7 +2042,8 @@ export interface MemberFeature extends FeatureBase {
  * system's plane or a flat face of a body made before it. The member is built
  * on (or stopped short) until the whole of its section reaches the plane, and
  * cut there; `offset` moves the plane along its normal toward the member
- * (a gap, mm; negative: past it). It works with the joint at that end.
+ * (a gap, mm; negative: past it). A joint at that end leaves the end to its cut, unless the joint lists the member
+ * (its members, through or order): then the two work together.
  */
 export interface MemberCut {
   to: DatumRef;
