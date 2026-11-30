@@ -1904,7 +1904,7 @@ export function Viewport({
         hit = { target: { kind: "edge", index: segmentEdge[Math.floor(edgeHit.index / 2)], point: edgeHit.point.toArray() as Vec3, ...(beside >= 0 ? { face: beside } : {}) }, distance: edgeHit.distance };
       } else if (faceHit && may("face")) {
         const index = faceAt(faceHit);
-        if (index >= 0) hit = { target: { kind: "face", index, point: faceHit.point.toArray() as Vec3 }, distance: faceHit.distance };
+        if (index >= 0) hit = { target: { kind: "face", index, point: faceHit.point.toArray() as Vec3, pixel: worldPerPixel }, distance: faceHit.distance };
       }
       // A vertex near the pointer, not hidden behind what the pointer is on.
       const along = (p: Vec3) => new THREE.Vector3(...p).sub(raycaster.ray.origin).dot(raycaster.ray.direction);

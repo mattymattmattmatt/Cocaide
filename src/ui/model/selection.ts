@@ -38,7 +38,7 @@ const sameSketchPick = (a: SketchPick, b: SketchPick) => a.sketch === b.sketch &
 /** A click on the part (a B-rep face, edge or vertex), on reference geometry (a plane, axis or point, by id) or on a sketch's entity, and where. */
 export type PickTarget =
   /** `face`, on an edge: the face under the pointer beside it, when known (the loop "Select loop" means). */
-  | { kind: "face" | "edge"; index: number; point: Vec3; face?: number }
+  | { kind: "face" | "edge"; index: number; point: Vec3; face?: number; pixel?: number }
   | { kind: "vertex"; edge: number; at: VertexPick["at"]; point: Vec3 }
   | { kind: "datum"; id: string; point: Vec3 }
   | { kind: "sketch"; pick: SketchPick; point: Vec3 };
@@ -54,6 +54,8 @@ export interface Selection {
   sketches?: SketchPick[];
   /** Where the last face was clicked; a new hole goes here. */
   point?: Vec3;
+  /** How big a screen pixel was there (mm): how precise that click could be. */
+  pixel?: number;
 }
 
 export const EMPTY_SELECTION: Selection = { faces: [], edges: [] };
@@ -62,7 +64,7 @@ export const EMPTY_SELECTION: Selection = { faces: [], edges: [] };
 export function only(target: PickTarget): Selection {
   switch (target.kind) {
     case "face":
-      return { faces: [target.index], edges: [], point: target.point };
+      return { faces: [target.index], edges: [], point: target.point, ...(target.pixel ? { pixel: target.pixel } : {}) };
     case "edge":
       return { faces: [], edges: [target.index] };
     case "vertex":
@@ -131,7 +133,7 @@ export function pickInto(sel: Selection, target: PickTarget | null, additive: bo
     const { point: _point, ...rest } = sel;
     return faces.length ? { ...sel, faces } : { ...rest, faces };
   }
-  return { ...sel, faces: [...sel.faces, target.index], point: target.point };
+  return { ...sel, faces: [...sel.faces, target.index], point: target.point, ...(target.pixel ? { pixel: target.pixel } : {}) };
 }
 
 /** How many things are selected. */

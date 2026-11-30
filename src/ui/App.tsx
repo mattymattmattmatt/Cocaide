@@ -2548,7 +2548,10 @@ export function App() {
     const clickedAt = selection.point;
     const face = onto && view ? view.faces[selection.faces[0]] : undefined;
     if (onto && clickedAt && face) {
-      const at = clickedCentre(face, clickedAt, undefined);
+      const raw = clickedCentre(face, clickedAt, undefined);
+      // A click is as precise as a pixel: the centre is rounded to a step a little coarser (1 mm when a pixel is ~0.4 mm).
+      const step = selection.pixel ? Math.pow(10, Math.ceil(Math.log10(2 * selection.pixel))) : 0;
+      const at = typeof raw === "string" || !step ? raw : ([Math.round(raw[0] / step) * step, Math.round(raw[1] / step) * step].map((v) => Math.round(v * 1e6) / 1e6 + 0) as typeof raw);
       if (typeof at !== "string")
         for (const f of p.features) {
           if (f.op !== "hole") continue;
