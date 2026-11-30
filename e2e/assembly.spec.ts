@@ -717,3 +717,25 @@ test("a component mated by its frame's nodes: the second table frame's corner E 
   // C is (1200, 600, 900) on the first; E (0, 0, 0) on the second: the second's origin goes to C.
   expect(asm.components[1].at!.map((x) => Math.round(x))).toEqual([1200, 600, 900]);
 });
+
+test("Mirror this component: its mirror image about the Right plane, listed under Mirrors and counted in the parts list", async ({ page }) => {
+  await page.getByTestId("mode-assembly").click();
+  for (let i = 0; i < 2; i++) {
+    await page.getByTestId("asm-insert").click();
+    await page.getByTestId("asm-insert-self").click();
+  }
+  const ids = ((await savedDocument(page)).assembly as { components: { id: string }[] }).components.map((k) => k.id);
+  await page.getByTestId(`asm-component-${ids[1]}`).locator(".asm-row").first().click();
+  await page.getByTestId("asm-mirror-add").click();
+  await expect(page.getByTestId("asm-mirror-row-mirror_1")).toContainText(`${ids[1]} about Right`);
+  await expect(page.getByTestId("asm-mirror-mirror_1-plane")).toHaveValue("Right");
+  // Three of the part now: the fixed one, the second and its mirror image.
+  await expect(page.getByTestId("asm-bom")).toContainText(/bracket\s*3/);
+  const asm = (await savedDocument(page)).assembly as { mirrors: unknown[] };
+  expect(asm.mirrors).toEqual([{ id: "mirror_1", components: [ids[1]], plane: "Right" }]);
+  // About the Front plane instead: still three; deleting the mirror takes its copy.
+  await page.getByTestId("asm-mirror-mirror_1-plane").selectOption("Front");
+  await expect(page.getByTestId("asm-mirror-row-mirror_1")).toContainText("about Front");
+  await page.getByTestId("asm-mirror-delete-mirror_1").click();
+  await expect(page.getByTestId("asm-bom")).toContainText(/bracket\s*2/);
+});

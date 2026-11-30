@@ -2,10 +2,11 @@
 // strictly, as the drawing is, and never in the way of the part: what is
 // wrong with it is listed as the assembly's errors. Pure.
 
-import { MATE_TYPES, type Assembly, type AssemblyComponent, type ExplodeStep, type ComponentPattern, type NumberOrExpr, type Mate, type MateRef, type Vec3 } from "./types";
+import { MATE_TYPES, type Assembly, type AssemblyComponent, type ExplodeStep, type ComponentPattern, type ComponentMirror, type NumberOrExpr, type Mate, type MateRef, type Vec3 } from "./types";
 import { Checker, checkAppearance, validateEdgeSelector, validateFaceSelector } from "./validate";
 import { evaluateWith, recordLookup } from "./expr";
 
+const numberOrExpr = (v: unknown) => (typeof v === "number" && Number.isFinite(v)) || (typeof v === "string" && v.trim().startsWith("="));
 const isExpression = (v: unknown): v is string => typeof v === "string" && v.startsWith("=");
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -24,7 +25,7 @@ export function validateAssembly(raw: unknown, c: Checker, params: Record<string
     c.fail("assembly", `must be { "components": [...], "mates"?: [...], "parts"?: {...} } (got ${describe(raw)})`);
     return null;
   }
-  c.keys(raw, "assembly", ["parts", "components", "mates", "explode", "patterns"]);
+  c.keys(raw, "assembly", ["parts", "components", "mates", "explode", "patterns", "mirrors"]);
   const parts: Record<string, unknown> = {};
   if (raw.parts !== undefined) {
     if (!isObject(raw.parts)) c.fail("assembly.parts", `must map part keys to part documents (got ${describe(raw.parts)})`);
@@ -183,7 +184,24 @@ export function validateAssembly(raw: unknown, c: Checker, params: Record<string
         patterns.push(pat);
       });
   }
-  return { ...(Object.keys(parts).length ? { parts } : {}), components, ...(mates.length ? { mates } : {}), ...(explode.length ? { explode } : {}), ...(patterns.length ? { patterns } : {}) };
+  const mirrors: ComponentMirror[] = [];
+  if (raw.mirrors !== undefined) {
+    if (!Array.isArray(raw.mirrors)) c.fail("assembly.mirrors", `must be a list of mirrors { "id", "components", "plane", "offset"? } (got ${describe(raw.mirrors)})`);
+    else
+      raw.mirrors.forEach((x, i) => {
+        const at = `assembly.mirrors[${i}]`;
+        if (!isObject(x)) return c.fail(at, `must be a mirror { "id", "components", "plane", "offset"? } (got ${describe(x)})`);
+        c.keys(x, at, ["id", "components", "plane", "offset"]);
+        if (typeof x.id !== "string" || !x.id) return c.fail(`${at}.id`, `must be a name (got ${describe(x.id)})`);
+        if (mirrors.some((q) => q.id === x.id) || patterns.some((q) => q.id === x.id) || components.some((k) => k.id === x.id)) return c.fail(`${at}.id`, `"${x.id}" is taken`);
+        if (!Array.isArray(x.components) || !x.components.length || !x.components.every((id) => typeof id === "string" && components.some((k) => k.id === id)))
+          return c.fail(`${at}.components`, `must be components of the assembly (got ${describe(x.components)})`);
+        if (x.plane !== "Front" && x.plane !== "Top" && x.plane !== "Right") return c.fail(`${at}.plane`, `must be "Front", "Top" or "Right" (got ${describe(x.plane)})`);
+        if (x.offset !== undefined && !numberOrExpr(x.offset)) return c.fail(`${at}.offset`, `must be a number or an =expression (got ${describe(x.offset)})`);
+        mirrors.push({ id: x.id, components: x.components as string[], plane: x.plane, ...(x.offset !== undefined && x.offset !== 0 ? { offset: x.offset as NumberOrExpr } : {}) });
+      });
+  }
+  return { ...(Object.keys(parts).length ? { parts } : {}), components, ...(mates.length ? { mates } : {}), ...(explode.length ? { explode } : {}), ...(patterns.length ? { patterns } : {}), ...(mirrors.length ? { mirrors } : {}) };
 }
 
 /** Each component's exploded offset: the sum of the explode steps it is in (none: not moved). */

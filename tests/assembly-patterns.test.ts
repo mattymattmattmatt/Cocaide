@@ -111,3 +111,41 @@ describe("mates to a part's nodes and datum features", () => {
     expect(solveAssembly(bad, views as never).mates[0].problem).toMatch(/no node "Z9" \(nodes: B\)/);
   });
 });
+
+describe("component mirrors", () => {
+  const corners = (min: number[], max: number[]) => [0, 1, 2, 3, 4, 5, 6, 7].map((b) => [b & 1 ? max[0] : min[0], b & 2 ? max[1] : min[1], b & 4 ? max[2] : min[2]] as [number, number, number]);
+  const key = (p: number[]) => p.map((x) => Math.round(x * 1000) / 1000 + 0).join(",");
+  it("a girt cleat on the left wall mirrored about the building's middle lands where its mirror image is", async () => {
+    const { mirrorPlacement } = await import("../src/assembly/patterns");
+    const { placementOf, pointTo } = await import("../src/assembly/transform");
+    // The cleat part: 120 × 10 × 150 (x 0..120, y −10..0, z 0..150); turned to sit on a girt web on the left wall.
+    const box = corners([0, -10, 0], [120, 0, 150]);
+    for (const k of [{ at: [0, -60, 400] as [number, number, number], rotation: [-90, 0, 90] as [number, number, number] }, { at: [66.08, -60, 6011.65] as [number, number, number], rotation: [-10, 0, 90] as [number, number, number] }]) {
+      const placed = mirrorPlacement(k, [12000, 0, 0], [1, 0, 0], [60, -5, 75]);
+      const image = new Set(box.map((c) => { const p = pointTo(placementOf(k), c); return key([24000 - p[0], p[1], p[2]]); }));
+      const copy = new Set(box.map((c) => key(pointTo(placementOf(placed), c))));
+      expect(copy).toEqual(image);
+    }
+  });
+  it("copies the named components and their pattern copies; validated; counted in the BOM", () => {
+    const raw = {
+      parts: { cleat: block },
+      components: [{ id: "cleat-1", part: "cleat", at: [100, 0, 0] }],
+      patterns: [{ id: "p", components: ["cleat-1"], direction: [0, 1, 0], spacing: 1000, count: 3 }],
+      mirrors: [{ id: "mirror_1", components: ["cleat-1"], plane: "Right", offset: "=span/2" }],
+    };
+    const c = new Checker("document");
+    const a = validateAssembly(raw, c)!;
+    expect(c.errors).toEqual([]);
+    const { assembly, problems } = expandPatterns(a, { span: 2000 });
+    expect(problems).toEqual({});
+    expect(assembly.components.map((k) => k.id)).toEqual(["cleat-1", "cleat-1-p2", "cleat-1-p3", "cleat-1-m", "cleat-1-p2-m", "cleat-1-p3-m"]);
+    // An empty part has its middle at its origin: straight across.
+    expect(assembly.components[4]).toMatchObject({ at: [1900, 1000, 0], copyOf: { component: "cleat-1", pattern: "mirror_1" } });
+    const bad = new Checker("document");
+    validateAssembly({ ...raw, mirrors: [{ id: "m", components: ["nope"], plane: "Sideways" }] }, bad);
+    expect(bad.errors.join()).toMatch(/mirrors\[0\]\.components/);
+    const doc = { version: 1, units: "mm", name: "w", parameters: { span: 2000 }, features: [], assembly: raw };
+    expect(assemblyBom(doc as never)!.items[0].quantity).toBe(6);
+  });
+});

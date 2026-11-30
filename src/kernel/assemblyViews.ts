@@ -5,6 +5,7 @@
 // many bodies.
 
 import { expandPatterns } from "../assembly/patterns";
+import { rebuild } from "./rebuild";
 import { documentParameters } from "../doc/parameters";
 import { explodeOffsets } from "../doc/assembly";
 import { partDocuments } from "../assembly/model";
@@ -58,7 +59,23 @@ export function projectAllViews(oc: OC, doc: Record<string, unknown>, specs: Vie
   let parts: Record<string, AssemblyPartInfo> | undefined;
   const rawAsm = doc.assembly as Assembly | undefined;
   // Patterns' copies are drawn with the components they copy.
-  const asm = rawAsm?.patterns?.length ? expandPatterns(rawAsm, documentParameters(doc)).assembly : rawAsm;
+  // A mirror's copies are placed about their part's middle: built here for its box.
+  const centres = new Map<string, Vec3 | undefined>();
+  const centreOf = (key: string): Vec3 | undefined => {
+    if (!centres.has(key)) {
+      const pd = rawAsm ? partDocuments(doc, rawAsm)[key] : undefined;
+      let c: Vec3 | undefined;
+      if (pd) {
+        const r = rebuild(pd, oc);
+        const b = r.measurements?.boundingBox;
+        if (b) c = [0, 1, 2].map((i) => (b.min[i] + b.max[i]) / 2) as Vec3;
+        r.dispose();
+      }
+      centres.set(key, c);
+    }
+    return centres.get(key);
+  };
+  const asm = rawAsm?.patterns?.length || rawAsm?.mirrors?.length ? expandPatterns(rawAsm, documentParameters(doc), centreOf).assembly : rawAsm;
   for (const source of ["assembly", "exploded"] as const) {
     const group = specs.filter((s) => s.source === source);
     if (!group.length) continue;

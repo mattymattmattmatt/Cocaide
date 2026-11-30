@@ -6,7 +6,8 @@
 // shown, listed, measured or exported. Pure.
 
 import { evaluateWith, recordLookup } from "../doc/expr";
-import type { Assembly, AssemblyComponent, ComponentPattern, NumberOrExpr, Vec3 } from "../doc/types";
+import type { Assembly, AssemblyComponent, ComponentMirror, ComponentPattern, NumberOrExpr, Vec3 } from "../doc/types";
+import { apply, mul, placementOf, written, type Mat3 } from "./transform";
 
 /** A number, or an =expression worked out against `params`; NaN when it doesn't read. */
 export function numberOf(v: NumberOrExpr | undefined, params: Record<string, number>): number {
@@ -54,12 +55,72 @@ export function patternOffsets(p: ComponentPattern, params: Record<string, numbe
 /** A copy's id: its original's, then "-p" and its number. */
 export const copyId = (component: string, n: number) => `${component}-p${n}`;
 
+/** A mirror copy's id: its original's, then "-m". */
+export const mirrorId = (component: string) => `${component}-m`;
+
+/**
+ * Where a mirror copy goes: the mirror image of `k` about the plane (point q, unit normal n), as a proper placement of
+ * the same part: reflected about the plane and about the part's own middle plane square to the local axis nearest the
+ * mirror's normal (through `centre`, its box's middle), so a part symmetric about that middle plane lands exactly on
+ * its mirror image.
+ */
+export function mirrorPlacement(k: Pick<AssemblyComponent, "at" | "rotation">, q: Vec3, n: Vec3, centre: Vec3 = [0, 0, 0]): { at: Vec3; rotation: Vec3 } {
+  const P = placementOf(k);
+  const local = apply([[P.R[0][0], P.R[1][0], P.R[2][0]], [P.R[0][1], P.R[1][1], P.R[2][1]], [P.R[0][2], P.R[1][2], P.R[2][2]]] as Mat3, n);
+  const ax = [0, 1, 2].reduce((b, i) => (Math.abs(local[i]) > Math.abs(local[b]) ? i : b), 0);
+  const refl = (u: Vec3): Mat3 => [0, 1, 2].map((i) => [0, 1, 2].map((j) => (i === j ? 1 : 0) - 2 * u[i] * u[j])) as Mat3;
+  const e: Vec3 = [0, 0, 0];
+  e[ax] = 1;
+  const M = refl(n);
+  const R = mul(mul(M, P.R), refl(e));
+  // S(0) = 2 (c·e) e; then the plane's reflection of R·S(0) + t.
+  const s0: Vec3 = [0, 0, 0];
+  s0[ax] = 2 * centre[ax];
+  const y = apply(P.R, s0).map((v, i) => v + P.t[i]) as Vec3;
+  const qn = q[0] * n[0] + q[1] * n[1] + q[2] * n[2];
+  const t = apply(M, y).map((v, i) => v + 2 * qn * n[i]) as Vec3;
+  return written({ R, t });
+}
+
+/** A mirror's plane in the assembly: its point and unit normal; or why it can't be found. */
+export function mirrorPlane(m: ComponentMirror, params: Record<string, number>): { q: Vec3; n: Vec3 } | string {
+  const n: Vec3 = m.plane === "Right" ? [1, 0, 0] : m.plane === "Front" ? [0, 1, 0] : [0, 0, 1];
+  const off = m.offset === undefined ? 0 : numberOf(m.offset, params);
+  if (!Number.isFinite(off)) return "offset: doesn't read as a number";
+  return { q: n.map((v) => v * off) as Vec3, n };
+}
+
 /**
  * The assembly with its patterns' copies among its components (after the
  * originals, pattern by pattern), each where its original is plus its offset;
- * and the patterns that couldn't be laid out, with why.
+ * then its mirrors' copies (of the components named and their pattern copies);
+ * and the patterns and mirrors that couldn't be laid out, with why. `centreOf`
+ * gives a part's box middle in its own frame (a mirror copy is placed about it).
  */
-export function expandPatterns(asm: Assembly, params: Record<string, number>): { assembly: Assembly; problems: Record<string, string> } {
+export function expandPatterns(asm: Assembly, params: Record<string, number>, centreOf?: (part: string) => Vec3 | undefined): { assembly: Assembly; problems: Record<string, string> } {
+  const expanded = expandRows(asm, params);
+  if (!asm.mirrors?.length) return expanded;
+  const problems = { ...expanded.problems };
+  const all = expanded.assembly.components;
+  const copies: AssemblyComponent[] = [];
+  for (const m of asm.mirrors) {
+    const pl = mirrorPlane(m, params);
+    if (typeof pl === "string") {
+      problems[m.id] = pl;
+      continue;
+    }
+    for (const k of all) {
+      const original = k.copyOf?.component ?? k.id;
+      if (!m.components.includes(original)) continue;
+      const { fixed: _f, ...rest } = k;
+      void _f;
+      copies.push({ ...rest, id: mirrorId(k.id), ...mirrorPlacement(k, pl.q, pl.n, centreOf?.(k.part)), copyOf: { component: original, pattern: m.id } });
+    }
+  }
+  return { assembly: { ...expanded.assembly, components: [...all, ...copies] }, problems };
+}
+
+function expandRows(asm: Assembly, params: Record<string, number>): { assembly: Assembly; problems: Record<string, string> } {
   if (!asm.patterns?.length) return { assembly: asm, problems: {} };
   const byId = new Map(asm.components.map((k) => [k.id, k]));
   const copies: AssemblyComponent[] = [];

@@ -12,7 +12,7 @@ import { explodeOffsets } from "../../doc/assembly";
 import { autoExplode, explodeWithout, withOffset } from "../../assembly/explode";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { nextComponentId, nextMateId, SELF, validateAssembly, writtenAssembly } from "../../doc/assembly";
-import type { ComponentPattern } from "../../doc/types";
+import type { ComponentMirror, ComponentPattern } from "../../doc/types";
 import type { Command, RawDocument } from "../../doc/commands";
 import { geometryKey } from "../../doc/drawing";
 import type { Assembly, AssemblyComponent, Mate, MateRef, MateType, Vec3 } from "../../doc/types";
@@ -20,7 +20,7 @@ import { Checker } from "../../doc/validate";
 import { edgeSelectorFor, faceSelectorFor } from "../../kernel/synthesize";
 import type { KernelClient } from "../../worker/client";
 import type { RebuildView } from "../../worker/protocol";
-import { componentStates, facesAlign, floatingGroups, motionWords, partSize, partDocument, partDocuments, partName, placed, solveAssembly, type AssemblySolve } from "../../assembly/model";
+import { componentStates, facesAlign, floatingGroups, motionWords, partBox, partSize, partDocument, partDocuments, partName, placed, solveAssembly, type AssemblySolve } from "../../assembly/model";
 import { copiesThatHold, linedHoles, occupiedHoles, sortClashes, suggestMates, type Clash, type MateSuggestion } from "../../assembly/features";
 import { stepPart } from "../files/plan";
 import { mateFlips, startingWay } from "../../assembly/flip";
@@ -110,7 +110,16 @@ export function useAssembly(o: AssemblyOptions) {
 
   const solve = useMemo((): AssemblySolve | null => (asm && asm.mates?.length ? solveAssembly(asm, views) : null), [asm, views]);
   /** The assembly with its patterns' copies among its components: what is shown, listed, measured and exported. */
-  const expanded = useMemo(() => (asm ? expandPatterns(asm, documentParameters(doc)) : null), [asm, doc]);
+  const expanded = useMemo(() => {
+    if (!asm) return null;
+    // A mirror copy is placed about its part's middle (its box, as built).
+    const centreOf = (part: string): Vec3 | undefined => {
+      const v = views.get(part);
+      const b = v ? partBox(v) : null;
+      return b ? ([0, 1, 2].map((i) => (b.min[i] + b.max[i]) / 2) as Vec3) : undefined;
+    };
+    return expandPatterns(asm, documentParameters(doc), centreOf);
+  }, [asm, doc, views]);
   const full = expanded?.assembly ?? null;
   // Exploded: each component moved by its explode steps (a view state; the steps are in the file).
   const [exploded, setExploded] = useState(false);
@@ -203,7 +212,7 @@ export function useAssembly(o: AssemblyOptions) {
   /** A new pattern of these components: two in a row along X, a little more than the first one's size apart. */
   const addPattern = (components: string[]) => {
     const a = base();
-    const taken = new Set([...a.components.map((k) => k.id), ...(a.patterns ?? []).map((p) => p.id)]);
+    const taken = new Set([...a.components.map((k) => k.id), ...(a.patterns ?? []).map((p) => p.id), ...(a.mirrors ?? []).map((p) => p.id)]);
     let n = 1;
     while (taken.has(`pattern_${n}`)) n++;
     const id = `pattern_${n}`;
@@ -216,6 +225,29 @@ export function useAssembly(o: AssemblyOptions) {
   const editPattern = (id: string, patch: Partial<ComponentPattern>, label: string) => {
     const a = base();
     commit({ ...a, patterns: (a.patterns ?? []).map((p) => (p.id === id ? (clean({ ...p, ...patch }) as ComponentPattern) : p)) }, label, false);
+  };
+  /** A new mirror of these components: about the Right plane, through the middle of the assembly's span along X. */
+  const addMirror = (components: string[]) => {
+    const a = base();
+    const taken = new Set([...a.components.map((k) => k.id), ...(a.patterns ?? []).map((p) => p.id), ...(a.mirrors ?? []).map((p) => p.id)]);
+    let n = 1;
+    while (taken.has(`mirror_${n}`)) n++;
+    const id = `mirror_${n}`;
+    const params = documentParameters(doc);
+    const offset: number | string = "span" in params ? "=span/2" : 0;
+    commit({ ...a, mirrors: [...(a.mirrors ?? []), { id, components, plane: "Right", ...(offset ? { offset } : {}) }] }, `Mirror ${components.join(", ")}`, false);
+    return id;
+  };
+  const editMirror = (id: string, patch: Partial<ComponentMirror>, label: string) => {
+    const a = base();
+    commit({ ...a, mirrors: (a.mirrors ?? []).map((p) => (p.id === id ? (clean({ ...p, ...patch }) as ComponentMirror) : p)) }, label, false);
+  };
+  const removeMirror = (id: string) => {
+    const a = base();
+    const mirrors = (a.mirrors ?? []).filter((p) => p.id !== id);
+    const { mirrors: _m, ...rest } = a;
+    void _m;
+    commit(mirrors.length ? { ...rest, mirrors } : rest, `Delete ${id}`, false);
   };
   const removePattern = (id: string) => {
     const a = base();
@@ -644,7 +676,8 @@ export function useAssembly(o: AssemblyOptions) {
       const explode = explodeWithout(a.explode, it.id);
       // Patterns keep their other components; one left with none goes.
       const patterns = (a.patterns ?? []).map((p) => ({ ...p, components: p.components.filter((c) => c !== it.id) })).filter((p) => p.components.length);
-      const next: Assembly = { components: left, ...(mates.length ? { mates } : {}), ...(Object.keys(parts).length ? { parts } : {}), ...(explode.length ? { explode } : {}), ...(patterns.length ? { patterns } : {}) };
+      const mirrors = (a.mirrors ?? []).map((p) => ({ ...p, components: p.components.filter((c) => c !== it.id) })).filter((p) => p.components.length);
+      const next: Assembly = { components: left, ...(mates.length ? { mates } : {}), ...(Object.keys(parts).length ? { parts } : {}), ...(explode.length ? { explode } : {}), ...(patterns.length ? { patterns } : {}), ...(mirrors.length ? { mirrors } : {}) };
       commit(left.length ? next : null, `Delete ${it.id}`, false);
     }
     setItem(null);
@@ -985,6 +1018,9 @@ export function useAssembly(o: AssemblyOptions) {
     planePicks,
     togglePlane,
     clearPlanePicks: () => setPlanePicks([]),
+    addMirror,
+    editMirror,
+    removeMirror,
     namedRefs,
     exploded,
     offsets,

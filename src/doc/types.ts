@@ -74,6 +74,7 @@ export interface Assembly {
   explode?: ExplodeStep[];
   /** Copies of components in a row (or a grid): a cleat at every purlin, a base plate at every column. */
   patterns?: ComponentPattern[];
+  mirrors?: ComponentMirror[];
 }
 
 /** A number, or an "=expression" read against the document's parameters (=bay, =span/2). */
@@ -95,6 +96,21 @@ export interface ComponentPattern {
   direction2?: [NumberOrExpr, NumberOrExpr, NumberOrExpr];
   spacing2?: NumberOrExpr;
   count2?: NumberOrExpr;
+}
+
+/**
+ * Mirror copies of components (and their pattern copies) about a plane of the
+ * assembly: Front, Top or Right moved `offset` along its normal (=span/2).
+ * Each copy is its part again, placed as the mirror image of its original: a
+ * part symmetric about one of its own middle planes (a plate, a cleat) lands
+ * exactly where its mirror image would; a handed part would need its own
+ * opposite-hand part. Copies follow their original.
+ */
+export interface ComponentMirror {
+  id: string;
+  components: string[];
+  plane: "Front" | "Top" | "Right";
+  offset?: NumberOrExpr;
 }
 
 export interface ExplodeStep {

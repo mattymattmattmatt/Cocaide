@@ -20,7 +20,7 @@ export function assemblyBom(doc: Record<string, unknown>, parts: Record<string, 
   const raw = doc.assembly as Assembly | undefined;
   if (!raw?.components?.length) return null;
   // Patterns' copies count as components of their parts.
-  const asm = Array.isArray(raw.patterns) && raw.patterns.length ? expandPatterns(raw, documentParameters(doc)).assembly : raw;
+  const asm = (Array.isArray(raw.patterns) && raw.patterns.length) || (Array.isArray(raw.mirrors) && raw.mirrors.length) ? expandPatterns(raw, documentParameters(doc)).assembly : raw;
   const order: string[] = [];
   const byPart = new Map<string, string[]>();
   for (const k of asm.components) {

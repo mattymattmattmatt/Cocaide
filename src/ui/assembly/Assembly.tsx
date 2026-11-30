@@ -430,6 +430,28 @@ export function AssemblyMain({
                 </ul>
               </>
             )}
+            {!!a.asm?.mirrors?.length && (
+              <>
+                <div className="asm-heading">Mirrors</div>
+                <ul className="asm-list">
+                  {a.asm.mirrors.map((m) => (
+                    <li key={m.id} className={`asm-mate-row${a.patternProblems[m.id] ? " failed" : ""}`} data-testid={`asm-mirror-row-${m.id}`} title={a.patternProblems[m.id] ?? `${m.components.join(", ")} about the ${m.plane} plane${m.offset !== undefined ? ` at ${String(m.offset)}` : ""}`}>
+                      <button className="asm-row-main" onClick={() => a.setItem({ kind: "component", id: m.components[0] })}>
+                        <Icon name="mirror" size={14} />
+                        <span className="asm-name">{m.id}</span>
+                        <span className="muted small">
+                          {m.components.join(", ")} about {m.plane}
+                          {m.offset !== undefined ? ` ${String(m.offset)}` : ""}
+                        </span>
+                      </button>
+                      <button className="asm-eye asm-row-action" title="Delete the mirror (its copies go)" onClick={() => a.removeMirror(m.id)} data-testid={`asm-mirror-delete-${m.id}`}>
+                        <Icon name="trash" size={14} />
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </>
+            )}
           </>
         )}
         {menu && <ContextMenu menu={menu} onClose={() => setMenu(null)} />}
@@ -977,6 +999,29 @@ function PatternsOf({ a, id }: { a: AssemblyWorkspace; id: string }) {
           </fieldset>
         );
       })}
+      {(a.asm?.mirrors ?? [])
+        .filter((m) => m.components.includes(id))
+        .map((m) => (
+          <fieldset key={m.id} className="asm-pattern" data-testid={`asm-mirror-${m.id}`}>
+            <legend>
+              {m.id}
+              {a.patternProblems[m.id] && <span className="error-text small"> · {a.patternProblems[m.id]}</span>}
+            </legend>
+            <Field label="Components">{input(m.id, "components", m.components.join(", "), (t) => a.editMirror(m.id, { components: t.split(/[\s,]+/).filter(Boolean) }, `${m.id}: components`))}</Field>
+            <Field label="About" hint="A plane of the assembly, moved along its normal by the offset (=span/2: the middle)">
+              <select value={m.plane} onChange={(e) => a.editMirror(m.id, { plane: e.target.value as "Front" | "Top" | "Right" }, `${m.id}: plane`)} data-testid={`asm-mirror-${m.id}-plane`}>
+                <option value="Right">Right plane (mirrors X)</option>
+                <option value="Front">Front plane (mirrors Y)</option>
+                <option value="Top">Top plane (mirrors Z)</option>
+              </select>
+            </Field>
+            <Field label="Offset" unit="mm">{input(m.id, "offset", m.offset ?? 0, (t) => a.editMirror(m.id, { offset: val(t) }, `${m.id}: offset`))}</Field>
+          </fieldset>
+        ))}
+      <button type="button" onClick={() => a.addMirror([id])} data-testid="asm-mirror-add" title="Its mirror image about a plane of the assembly (the other wall, the other slope): the same part, placed as its mirror; copies of its patterns too">
+        <Icon name="mirror" size={14} />
+        Mirror this component
+      </button>
       <button type="button" onClick={() => a.addPattern([id])} data-testid="asm-pattern-add" title="Copies of this component in a row (or a grid): a cleat at every purlin, a base plate at every column. The copies follow it.">
         <Icon name="linearPattern" size={14} />
         Pattern this component
