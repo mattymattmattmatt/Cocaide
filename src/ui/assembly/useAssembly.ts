@@ -767,6 +767,9 @@ export function useAssembly(o: AssemblyOptions) {
     if (asm.components.length > 1) await interference();
   };
 
+  /** Every part the assembly uses has been built (a mirror's copies are placed about their part's middle, known once built). */
+  const partsReady = !asm || asm.components.every((k) => views.has(k.part) || isMeshPart(partDocument(doc as Record<string, unknown>, k.part)));
+
   /** The assembly's components as the kernel places them. */
   const placedForKernel = () => (full?.components ?? []).map((k) => ({ id: k.id, part: k.part, ...placementOf(k), ...(k.appearance ? { appearance: k.appearance } : {}) }));
 
@@ -1090,6 +1093,7 @@ export function useAssembly(o: AssemblyOptions) {
     fit: () => setFitToken((t) => t + 1),
     clashes,
     busy,
+    partsReady,
     /** The parts built so far, of those the assembly uses (they come back one by one). */
     built: { done: Object.keys(docs).filter((k) => views.has(k)).length, total: Object.keys(docs).length },
     bom,

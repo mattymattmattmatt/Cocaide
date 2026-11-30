@@ -146,7 +146,7 @@ export function AssemblyBar({ a, undo, redo, canUndo, canRedo, onDrawing, sectio
           <span className="cm-group">
             <span className="sep" />
             <ToolButton icon="check" label="Solve" onClick={a.resolve} disabled={!a.solve || a.solve.solved} title={a.solve && !a.solve.solved ? "Move the components so the mates hold (after the parts changed)" : "Every mate holds"} testId="asm-solve" />
-            <ToolButton icon="diagnose" label="Check" onClick={() => void a.check()} disabled={!a.asm?.components.length || !!a.busy} title="Find what's wrong: mates that don't hold, parts held by nothing or free to slide, parts that overlap" testId="asm-check" />
+            <ToolButton icon="diagnose" label="Check" onClick={() => void a.check()} disabled={!a.asm?.components.length || !!a.busy || !a.partsReady} title={a.partsReady ? "Find what's wrong: mates that don't hold, parts held by nothing or free to slide, parts that overlap" : "Its parts are still building"} testId="asm-check" />
             <ToolButton
               icon="explode"
               label={a.exploded ? "Collapse view" : "Explode"}
@@ -156,9 +156,9 @@ export function AssemblyBar({ a, undo, redo, canUndo, canRedo, onDrawing, sectio
               title={a.exploded ? "Back to the assembled view (the explode steps are kept for drawings)" : "Move the parts apart along their mates (worked out the first time; kept in the file for exploded drawing views)"}
               testId="asm-explode"
             />
-            <ToolButton icon="combine" label="Interference" onClick={() => void a.interference()} disabled={!a.asm || a.asm.components.length < 2 || !!a.busy} title="Find components that overlap" testId="asm-interference" />
+            <ToolButton icon="combine" label="Interference" onClick={() => void a.interference()} disabled={!a.asm || a.asm.components.length < 2 || !!a.busy || !a.partsReady} title={a.partsReady ? "Find components that overlap" : "Its parts are still building"} testId="asm-interference" />
             <ToolButton icon="drawing" label="Make drawing" onClick={() => onDrawing?.()} disabled={!has || !!a.busy} title="A drawing sheet of the assembly: front, top, an exploded iso, the BOM and balloons" testId="asm-make-drawing" />
-            <ToolButton icon="export" label="Export STEP" onClick={() => void a.exportStep()} disabled={!has || !!a.busy} title="The assembly as one STEP file: each component a named solid where it sits" testId="asm-export-step" />
+            <ToolButton icon="export" label="Export STEP" onClick={() => void a.exportStep()} disabled={!has || !!a.busy || !a.partsReady} title={a.partsReady ? "The assembly as one STEP file: each component a named solid where it sits" : "Its parts are still building"} testId="asm-export-step" />
           </span>
         </div>
       </div>
