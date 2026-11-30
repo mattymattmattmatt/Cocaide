@@ -374,7 +374,8 @@ seat on a raked plate); "offset" moves the plane toward the member (a gap from a
   a bolted plate in a mitre joint (a portal's knee or apex): on the mitre plane, as thick as the joint's "gap" (give
   the joint a gap, e.g. 20, so the members stop either side), the sections projected onto it plus "margin" all round
   ("marginTop" at the top edge: 0 keeps it flush with the rafter's top, clear of a purlin); patterns and mirrors repeat it;
-  "holes": a pair "gauge" apart across the plate at each of "rows" (mm from its top edge). A body of its own.
+  "holes": a pair "gauge" apart across the plate at each of "rows" (mm from its top edge); "pair": true makes it two plates
+  half the gap each, one welded to each member, bolted face to face. A body of its own.
 "welds": [{ "id": "w1", "between": ["EA", "AB"], "type": "fillet" | "butt" | "plug", "size": 3, "length": 160,
   "allRound": true, "note": "" }]: the weld table, notes only (setWeld). "length" (mm) may be left out when it isn't known or the weld is all round. Measurements list each member's length
 (long point to long point) and end angles (0 square, 45 mitre), read from its trimmed body, and the cut list

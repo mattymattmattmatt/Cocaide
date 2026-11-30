@@ -452,8 +452,12 @@ function checkProperties(raw: unknown, c: Checker): PartProperties {
     return {};
   }
   const before = c.errors.length;
-  c.keys(raw, "properties", [...PROPERTY_KEYS]);
+  c.keys(raw, "properties", [...PROPERTY_KEYS, "fastener"]);
   const out: PartProperties = {};
+  if (raw.fastener !== undefined) {
+    if (typeof raw.fastener !== "boolean") c.fail("properties.fastener", `must be true or false (got ${describe(raw.fastener)})`);
+    else if (raw.fastener) out.fastener = true;
+  }
   const text = (v: unknown, path: string): string | undefined => {
     if (typeof v !== "string") return void c.fail(path, `must be text (got ${describe(v)})`);
     if (v.trim() === "") return void c.fail(path, "is empty; leave it out instead");
@@ -2298,7 +2302,8 @@ function validateEndCap(raw: Record<string, unknown>, c: Checker, earlier: Map<s
 }
 
 function validateEndPlate(raw: Record<string, unknown>, c: Checker, earlier: Map<string, string>): EndPlateFeature | null {
-  c.keys(raw, "", ["id", "op", "joint", "margin", "marginTop", "holes", "newBody"]);
+  c.keys(raw, "", ["id", "op", "joint", "margin", "marginTop", "holes", "pair", "newBody"]);
+  if (raw.pair !== undefined && typeof raw.pair !== "boolean") c.fail("pair", `must be true or false (got ${describe(raw.pair)})`);
   if (typeof raw.joint !== "string" || earlier.get(raw.joint) !== "joint") c.fail("joint", `must be a mitre joint made before it (got ${describe(raw.joint)})`);
   const margin = c.num(raw, "margin", "", { nonNegative: true });
   const marginTop = raw.marginTop === undefined ? undefined : c.num(raw, "marginTop", "", { nonNegative: true });
@@ -2320,6 +2325,7 @@ function validateEndPlate(raw: Record<string, unknown>, c: Checker, earlier: Map
   const f: EndPlateFeature = { id: raw.id as string, op: "endPlate", joint: raw.joint as string, margin };
   if (marginTop !== undefined && marginTop !== margin) f.marginTop = marginTop;
   if (holes) f.holes = holes;
+  if (raw.pair === true) f.pair = true;
   if (newBody) f.newBody = newBody;
   return f;
 }

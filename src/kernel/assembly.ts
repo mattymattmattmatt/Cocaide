@@ -5,8 +5,9 @@
 import { isMeshPart } from "../mesh/meshPart";
 import { isSubAssembly, MAX_DEPTH, subAssemblyParts } from "../assembly/subassembly";
 import type { TopoDS_Shape } from "replicad-opencascadejs";
-import { interference } from "./measure";
-import type { OC, Scope } from "./oc";
+import { areaOf, boundingBoxOf, volumeOf } from "./measure";
+import { scoped, type OC, type Scope } from "./oc";
+import { roundTo } from "../geom/vec";
 import { compoundOf } from "./ops";
 import { rebuild, type RebuildResult } from "./rebuild";
 import { exportSTEP } from "./step";
@@ -87,7 +88,51 @@ export function assemblySTEP(oc: OC, s: Scope, name: string, parts: Record<strin
   });
 }
 
-/** Pairs of components that share volume, with how much. */
+/**
+ * Pairs of components that share volume, with how much. Solid by solid: a component made of many bodies (a frame of
+ * hundreds of members) is never intersected whole, only its solids whose boxes meet another component's, each pair in
+ * its own scope so a large assembly doesn't hold every intermediate shape at once.
+ */
 export function assemblyInterference(oc: OC, s: Scope, parts: Record<string, unknown>, components: PlacedComponent[]): { components: [string, string]; volume: number; depth?: number }[] {
-  return withAssemblyShapes(oc, s, parts, components, (shapes) => interference(oc, s, new Map(shapes.map((x) => [x.name, x.shape])), true).map((i) => ({ components: i.bodies, volume: i.volume, ...(i.depth !== undefined ? { depth: i.depth } : {}) })));
+  return withAssemblyShapes(oc, s, parts, components, (shapes) => {
+    type Piece = { comp: number; shape: TopoDS_Shape; min: number[]; max: number[] };
+    const pieces: Piece[] = [];
+    shapes.forEach((x, comp) => {
+      const ex = s.track(new oc.TopExp_Explorer(x.shape, oc.TopAbs_ShapeEnum.TopAbs_SOLID, oc.TopAbs_ShapeEnum.TopAbs_SHAPE));
+      for (; ex.More(); ex.Next()) {
+        const shape = s.track(ex.Current());
+        const box = boundingBoxOf(oc, s, shape);
+        if (box) pieces.push({ comp, shape, min: box.min, max: box.max });
+      }
+    });
+    // Sweep along x: only pieces whose x ranges meet are compared further.
+    pieces.sort((a, b) => a.min[0] - b.min[0]);
+    const shared = new Map<string, { a: number; b: number; v: number; area: number }>();
+    for (let i = 0; i < pieces.length; i++) {
+      const a = pieces[i];
+      for (let j = i + 1; j < pieces.length && pieces[j].min[0] < a.max[0] - TOL; j++) {
+        const b = pieces[j];
+        if (a.comp === b.comp || ![1, 2].every((k) => a.min[k] < b.max[k] - TOL && b.min[k] < a.max[k] - TOL)) continue;
+        const got = scoped((t) => {
+          const common = t.track(new oc.BRepAlgoAPI_Common(a.shape, b.shape, t.track(new oc.Message_ProgressRange())));
+          if (!common.IsDone()) return null;
+          const out = t.track(common.Shape());
+          const v = volumeOf(oc, t, out);
+          return v > 1e-6 ? { v, area: areaOf(oc, t, out) } : null;
+        });
+        if (!got) continue;
+        const [lo, hi] = a.comp < b.comp ? [a.comp, b.comp] : [b.comp, a.comp];
+        const key = `${lo} ${hi}`;
+        const acc = shared.get(key) ?? { a: lo, b: hi, v: 0, area: 0 };
+        acc.v += got.v;
+        acc.area += got.area;
+        shared.set(key, acc);
+      }
+    }
+    return [...shared.values()]
+      .sort((x, y) => x.a - y.a || x.b - y.b)
+      .map((x) => ({ components: [shapes[x.a].name, shapes[x.b].name] as [string, string], volume: roundTo(x.v, 6), ...(x.area > 0 ? { depth: roundTo((2 * x.v) / x.area, 6) } : {}) }));
+  });
 }
+
+const TOL = 1e-6;

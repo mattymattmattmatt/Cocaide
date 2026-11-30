@@ -531,7 +531,11 @@ export function endPlateTool(oc: OC, s: Scope, f: EndPlateFeature, gap: number, 
   const outline = buildProfile(entities);
   if (!outline.ok) throw new OpError(`the end plate's outline: ${outline.error}`);
   const frame: Frame = { origin: sub3(node, scale3(n, gap / 2)), x, y, z: n };
-  const tool = prism(oc, s, profileFaces(oc, s, { frame, regions: outline.regions, area: outline.area }), [0, 0, 0], scale3(n, gap));
+  const faces = profileFaces(oc, s, { frame, regions: outline.regions, area: outline.area });
+  // A pair: one plate welded to each member's end, half the gap each, bolted face to face.
+  const tool = f.pair
+    ? compoundOf(oc, s, [prism(oc, s, faces, [0, 0, 0], scale3(n, gap / 2)), prism(oc, s, faces, scale3(n, gap / 2), scale3(n, gap / 2))])
+    : prism(oc, s, faces, [0, 0, 0], scale3(n, gap));
   if (!isValidShape(oc, s, tool)) throw new OpError("the end plate produced an invalid solid");
   return tool;
 }

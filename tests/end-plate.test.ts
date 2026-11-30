@@ -32,7 +32,7 @@ function knee(plate: Record<string, unknown>, gap = 12) {
 function built(doc: unknown) {
   const b = rebuild(doc, oc);
   try {
-    return { errors: b.errors, bodies: b.measurements?.bodies.map((x) => ({ name: x.name, volume: x.volume, holes: x.holeCount })) ?? [], interference: b.measurements?.interference ?? [] };
+    return { errors: b.errors, bodies: b.measurements?.bodies.map((x) => ({ name: x.name, volume: x.volume, holes: x.holeCount, solids: x.solids })) ?? [], interference: b.measurements?.interference ?? [] };
   } finally {
     b.dispose();
   }
@@ -59,6 +59,18 @@ describe("an end plate in a mitre joint", () => {
     expect(r.bodies.map((b) => b.name).filter((n) => n.startsWith("plate"))).toEqual(["plate", "plate_2", "plate_3"]);
     const flush = built(knee({ margin: 20, marginTop: 0 })).bodies.find((b) => b.name === "plate")!.volume;
     expect(flush).toBeLessThan(built(knee({ margin: 20 })).bodies.find((b) => b.name === "plate")!.volume);
+  });
+
+  it("as a pair: two plates half the gap each, same outline and holes, the same steel in all", () => {
+    const one = built(knee({ margin: 30, holes: { diameter: 14, gauge: 70, rows: [20, 90] } }, 24)).bodies.find((b) => b.name === "plate")!;
+    const r = built(knee({ margin: 30, pair: true, holes: { diameter: 14, gauge: 70, rows: [20, 90] } }, 24));
+    expect(r.errors).toEqual([]);
+    const pair = r.bodies.find((b) => b.name === "plate")!;
+    expect(pair.volume).toBeCloseTo(one.volume, 0);
+    expect(pair.holes).toBe(4);
+    expect(pair.solids).toBe(2);
+    expect(r.interference.filter((i) => (i.depth ?? 1) >= 0.01)).toEqual([]);
+    expect(allErrors(validateDocument(knee({ margin: 10, pair: "yes" }))).join()).toMatch(/pair: must be true or false/);
   });
 
   it("asks for the joint's gap, a mitre, and holes on the plate", () => {

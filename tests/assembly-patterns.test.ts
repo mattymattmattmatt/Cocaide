@@ -214,4 +214,10 @@ describe("fasteners", () => {
       { components: ["frame-1", "cleat-1"], volume: 500 },
     ]);
   });
+  it("a part's properties may mark it a fastener (true or false only)", async () => {
+    const { validateDocument, allErrors } = await import("../src/doc/validate");
+    const part = (fastener: unknown) => ({ version: 1, units: "mm", name: "bolt", properties: { description: "M12 bolt", fastener }, features: [] });
+    expect(allErrors(validateDocument(part(true)))).toEqual([]);
+    expect(allErrors(validateDocument(part("yes"))).join(" ")).toMatch(/properties\.fastener: must be true or false/);
+  });
 });

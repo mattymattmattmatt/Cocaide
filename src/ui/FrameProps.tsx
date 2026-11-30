@@ -477,6 +477,10 @@ export function EndPlateProps({ f, doc, update }: { f: Raw; doc: RawDocument; up
       <Field label="Top margin" unit="mm" hint="At the top edge (0: flush with the rafter's top, clear of a purlin sitting on it)">
         <NumberInput value={(f.marginTop ?? f.margin) as NumberValue} min={0} onCommit={(v) => update({ marginTop: v === f.margin ? null : v })} testId="prop-plate-margin-top" />
       </Field>
+      <label className="check" title="Two plates, half the gap each: one welded to each member, bolted face to face">
+        <input type="checkbox" checked={!!f.pair} onChange={(e) => update({ pair: e.target.checked ? true : null })} data-testid="prop-plate-pair" />
+        A pair (one on each member)
+      </label>
       <label className="check">
         <input type="checkbox" checked={!!holes} onChange={(e) => update({ holes: e.target.checked ? { diameter: 22, gauge: 100, rows: [40] } : null })} data-testid="prop-plate-holes" />
         Bolt holes

@@ -1297,6 +1297,8 @@ export interface PartProperties {
   finish?: string;
   /** Anything else, by name: "Customer": "Acme", "Job": "2417". */
   custom?: Record<string, string>;
+  /** A bolt, nut or anchor: the assembly check takes its overlap with a member whose hole isn't modelled as expected. */
+  fastener?: boolean;
 }
 
 export const PROPERTY_KEYS = ["partNumber", "description", "revision", "author", "finish", "custom"] as const;
@@ -2162,6 +2164,8 @@ export interface EndPlateFeature extends FeatureBase {
   /** Past the sections at the top edge (default `margin`): 0 keeps the plate flush with the rafter's top, clear of a purlin. */
   marginTop?: number;
   holes?: { diameter: number; gauge: number; rows: number[] };
+  /** Two plates, half the gap each: one welded to each member's end, bolted face to face (the usual bolted knee or apex). */
+  pair?: boolean;
   newBody?: string;
 }
 
