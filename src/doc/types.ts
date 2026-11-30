@@ -1308,6 +1308,7 @@ export type Feature =
   | JointFeature
   | EndCapFeature
   | GussetFeature
+  | EndPlateFeature
   | MirrorFeature
   | SplitFeature
   | MoveFeature
@@ -1329,6 +1330,7 @@ export const FEATURE_OPS: readonly FeatureOp[] = [
   "joint",
   "endCap",
   "gusset",
+  "endPlate",
   "mirror",
   "split",
   "move",
@@ -1934,7 +1936,7 @@ export interface ChamferFeature extends FeatureBase, EdgeChoice {
 // -------------------------------------------------------------- patterns
 
 /** Ops a pattern can repeat: the ones that add or remove one tool body. */
-export const PATTERNABLE_OPS = ["extrude", "cut", "hole", "member"] as const;
+export const PATTERNABLE_OPS = ["extrude", "cut", "hole", "member", "endCap", "gusset", "endPlate"] as const;
 
 /** The features a pattern or a mirror repeats: its `features`, or its one `feature` (raw or validated). */
 export function seedIds(f: { feature?: unknown; features?: unknown }): string[] {
@@ -2112,6 +2114,23 @@ export interface GussetFeature extends FeatureBase {
   align?: "centre" | "bottom" | "top";
   /** Moved this far further up (negative: down), mm, after align. */
   offset?: number;
+  newBody?: string;
+}
+
+/**
+ * A bolted end plate in a mitre joint (a portal frame's knee or apex): on the
+ * mitre plane, as thick as the joint's gap (the members stop either side of
+ * it), the members' sections projected onto it and `margin` mm past them all
+ * round. `holes`: two columns `gauge` apart across the plate, a pair at each
+ * of `rows` (mm from the plate's top edge, the edge furthest up). A body of its own.
+ */
+export interface EndPlateFeature extends FeatureBase {
+  op: "endPlate";
+  joint: string;
+  margin: number;
+  /** Past the sections at the top edge (default `margin`): 0 keeps the plate flush with the rafter's top, clear of a purlin. */
+  marginTop?: number;
+  holes?: { diameter: number; gauge: number; rows: number[] };
   newBody?: string;
 }
 

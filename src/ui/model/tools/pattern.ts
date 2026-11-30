@@ -3,6 +3,7 @@
 // linear pattern its direction and a circular one its axis; a round face
 // gives its axis too.
 
+import { PATTERNABLE_OPS } from "../../../doc/types";
 import { DOC_DEFS } from "../../../features/docIndex";
 import { refFromSelection } from "../../props/datumRef";
 import type { FaceSelector, Vec3 } from "../../../doc/types";
@@ -16,10 +17,12 @@ import { recalled } from "../toolMemory";
 import type { Raw, ToolCtx, ToolDef, ToolMenuDef } from "../ToolContext";
 
 /** The features a pattern or a mirror can repeat: the built-in ones and the registry ops marked patternable (revolve, …). */
-export const PATTERNABLE = ["extrude", "cut", "hole", "member", ...DOC_DEFS.filter((d) => d.patternable).map((d) => d.op)];
+export const PATTERNABLE: string[] = [...PATTERNABLE_OPS, ...DOC_DEFS.filter((d) => d.patternable).map((d) => d.op)];
 
 /** "an extrude, cut, hole, member or revolve": what a pattern repeats, for messages. */
-const PATTERNABLE_TEXT = `an ${PATTERNABLE.slice(0, -1).join(", ")} or ${PATTERNABLE.at(-1)}`;
+const WORDS: Record<string, string> = { endCap: "end cap", endPlate: "end plate" };
+const said = PATTERNABLE.map((op) => WORDS[op] ?? op);
+const PATTERNABLE_TEXT = `an ${said.slice(0, -1).join(", ")} or ${said.at(-1)}`;
 
 const PATTERN_MENU: ToolMenuDef = {
   id: "pattern",

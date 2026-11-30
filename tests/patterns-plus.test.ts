@@ -141,7 +141,7 @@ describe("linear pattern: several features, instances skipped", () => {
     expect(lp({ features: ["h1", "h2"] })).toEqual(['lp: give "feature" (one) or "features" (several), not both']);
     expect(lp({ feature: undefined, features: ["h1", "h1"] })).toEqual(['lp: features: lists "h1" twice']);
     expect(lp({ feature: undefined, features: [] })).toEqual(["lp: features: must be a list of earlier features' ids, at least one (got [])"]);
-    expect(lp({ feature: undefined, features: ["h1", "s1"] })).toEqual(['lp: features[1]: "s1" is a sketch; a pattern repeats an extrude, cut, hole or member']);
+    expect(lp({ feature: undefined, features: ["h1", "s1"] })).toEqual(['lp: features[1]: "s1" is a sketch; a pattern repeats an extrude, cut, hole, member or plate (end cap, gusset, end plate)']);
     expect(lp({ along: { datum: "X" } })).toEqual(["lp: give direction (written out) or along (from the model), not both"]);
     expect(lp({ direction: undefined, along: { datum: "Origin" } })).toEqual(["lp: along: Origin is a point, but an axis or a plane is needed here"]);
     expect(lp({ direction: undefined, along: { datum: "X" } })).toEqual([]);
@@ -340,7 +340,7 @@ describe("sketch-driven pattern", () => {
       errorsOf(plate(hole("h1", [0, 0]), sketch, { id: "sp", op: "sketchPattern", feature: "h1", sketch: "pts", ...f }));
     expect(sp({})).toEqual([]);
     expect(sp({ sketch: "e1" })).toEqual(['sp: sketch: "e1" is an extrude, not a sketch']);
-    expect(sp({ feature: "s1" })).toEqual(['sp: feature: "s1" is a sketch; a pattern repeats an extrude, cut, hole or member']);
+    expect(sp({ feature: "s1" })).toEqual(['sp: feature: "s1" is a sketch; a pattern repeats an extrude, cut, hole, member or plate (end cap, gusset, end plate)']);
     expect(sp({}, pts([]))).toEqual(['sp: sketch: sketch "pts" has no points: put a point (the Point tool) where each copy goes, or list "positions"']);
     expect(sp({}, pts([[0, 0]]))).toEqual(["sp: sketch: every place is where the seed is: there is nowhere to copy it to"]);
     expect(sp({ skip: [2] })).toEqual(["sp: skip: skips every copy (1 of them): nothing would be left to make"]);

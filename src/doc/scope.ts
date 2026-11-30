@@ -331,6 +331,7 @@ function onlyBodies(doc: RawDocument, f: Record<string, unknown>, scope: WriteSc
     case "member":
     case "endCap":
     case "gusset":
+    case "endPlate":
       return inScope(f.newBody ?? f.id);
     case "joint": {
       // A joint trims every member at its node.

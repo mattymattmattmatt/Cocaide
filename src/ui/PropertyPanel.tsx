@@ -17,7 +17,7 @@ import type { RebuildView } from "../worker/protocol";
 import { UI_OPS, type EditorProps } from "../features/uiDefs";
 import { Field, Select, TextInput } from "./fields";
 import { BodiesPick, Choice, DeleteBodyProps, MirrorProps, MoveProps, OneBodyPick, SplitProps } from "./BodyToolProps";
-import { EndCapProps, GussetProps, JointProps, MemberProps, type FrameActions } from "./FrameProps";
+import { EndCapProps, EndPlateProps, GussetProps, JointProps, MemberProps, type FrameActions } from "./FrameProps";
 import { nextBodyName } from "./model/names";
 import { FeatureForm } from "./props/FeatureForm";
 import { CUT_FIELDS, EXTRUDE_FIELDS } from "./props/ExtrudeForm";
@@ -424,7 +424,8 @@ function FeaturePanel({ doc, featureId, view, status: statusIn, session, selecti
         {op === "joint" && <JointProps f={f} doc={doc} view={view} update={update} actions={frame && batched(frame)} />}
         {op === "endCap" && <EndCapProps f={f} doc={doc} update={update} />}
         {op === "gusset" && <GussetProps f={f} doc={doc} update={update} />}
-        {(op === "endCap" || op === "gusset") && <BodyNameField f={f} rename={rename} />}
+        {op === "endPlate" && <EndPlateProps f={f} doc={doc} update={update} />}
+        {(op === "endCap" || op === "gusset" || op === "endPlate") && <BodyNameField f={f} rename={rename} />}
         {(op === "extrude" || op === "cut") && <FeatureForm fields={op === "extrude" ? EXTRUDE_FIELDS : CUT_FIELDS} {...editorProps} />}
         {op === "extrude" && <BodyProps f={f} bodies={bodiesBefore} update={update} rename={rename} />}
         {op === "cut" && bodiesBefore.length > 1 && <BodiesPick form={editorProps} testId="prop-bodies" allowEmpty emptyHint="none picked: every body it reaches" />}

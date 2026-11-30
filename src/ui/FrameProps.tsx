@@ -346,6 +346,19 @@ export function JointProps({ f, doc, view, update: _update, actions }: { f: Raw;
       >
         Add a gusset
       </button>
+      {f.type === "mitre" && (
+        <button
+          data-testid="prop-joint-endplate"
+          title="A bolted plate in the mitre (a knee or an apex): the joint opens up by the plate's thickness"
+          onClick={() => {
+            const gap = typeof f.gap === "number" && f.gap > 0 ? f.gap : 20;
+            const plate = { id: nextId(doc, "endPlate"), op: "endPlate", joint: String(f.id), margin: 30 };
+            actions.onBatch([...(f.gap === gap ? [] : [{ type: "updateFeature" as const, id: String(f.id), patch: { gap } }]), { type: "addFeature" as const, feature: plate }]);
+          }}
+        >
+          Add an end plate
+        </button>
+      )}
       <button
         data-testid="prop-joint-weld"
         title="A fillet weld all round the joint, in the weld table"
@@ -387,6 +400,56 @@ export function EndCapProps({ f, doc, update }: { f: Raw; doc: RawDocument; upda
       <Field label="Thickness" unit="mm">
         <NumberInput value={f.thickness as NumberValue} min={0} onCommit={(v) => update({ thickness: v })} testId="prop-cap-thickness" />
       </Field>
+    </>
+  );
+}
+
+// ---------------------------------------------------------------- end plate
+
+/** A bolted end plate in a mitre: its joint (whose gap is its thickness), how far past the sections, its bolt holes. */
+export function EndPlateProps({ f, doc, update }: { f: Raw; doc: RawDocument; update(p: Raw): unknown }) {
+  const joints = doc.features.filter((g) => g.op === "joint" && g.type === "mitre").map((g): [string, string] => [String(g.id), `${String(g.id)} (at ${String(g.node)})`]);
+  const joint = doc.features.find((g) => g.id === f.joint);
+  const holes = f.holes as { diameter: number; gauge: number; rows: number[] } | undefined;
+  const setHoles = (patch: Partial<{ diameter: number; gauge: number; rows: number[] }>) => update({ holes: { ...(holes ?? { diameter: 22, gauge: 100, rows: [40] }), ...patch } });
+  return (
+    <>
+      <Field label="Joint">
+        <Select value={String(f.joint)} options={joints} testId="prop-plate-joint" onChange={(v) => update({ joint: v })} />
+      </Field>
+      <Field label="Thickness" unit="mm" hint="The joint's gap: the members stop either side of the plate">
+        <span className="readout" data-testid="prop-plate-thickness">{typeof joint?.gap === "number" ? r2(joint.gap) : "no gap: set the joint's gap"}</span>
+      </Field>
+      <Field label="Margin" unit="mm" hint="How far the plate reaches past the sections, all round">
+        <NumberInput value={f.margin as NumberValue} min={0} onCommit={(v) => update({ margin: v })} testId="prop-plate-margin" />
+      </Field>
+      <Field label="Top margin" unit="mm" hint="At the top edge (0: flush with the rafter's top, clear of a purlin sitting on it)">
+        <NumberInput value={(f.marginTop ?? f.margin) as NumberValue} min={0} onCommit={(v) => update({ marginTop: v === f.margin ? null : v })} testId="prop-plate-margin-top" />
+      </Field>
+      <label className="check">
+        <input type="checkbox" checked={!!holes} onChange={(e) => update({ holes: e.target.checked ? { diameter: 22, gauge: 100, rows: [40] } : null })} data-testid="prop-plate-holes" />
+        Bolt holes
+      </label>
+      {holes && (
+        <>
+          <Field label="Hole Ø" unit="mm">
+            <NumberInput value={holes.diameter} min={0} onCommit={(v) => setHoles({ diameter: Number(v) })} testId="prop-plate-hole-diameter" />
+          </Field>
+          <Field label="Gauge" unit="mm" hint="Between the two columns of holes, across the plate">
+            <NumberInput value={holes.gauge} min={0} onCommit={(v) => setHoles({ gauge: Number(v) })} testId="prop-plate-gauge" />
+          </Field>
+          <Field label="Rows" unit="mm" hint="Each row's distance from the plate's top edge, comma separated">
+            <TextInput
+              value={holes.rows.join(", ")}
+              onCommit={(t) => {
+                const rows = t.split(/[\s,]+/).filter(Boolean).map(Number);
+                if (rows.length && rows.every((x) => Number.isFinite(x) && x > 0)) setHoles({ rows });
+              }}
+              testId="prop-plate-rows"
+            />
+          </Field>
+        </>
+      )}
     </>
   );
 }

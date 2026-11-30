@@ -318,6 +318,8 @@ export function apply(input: unknown, cmd: Command, opts: ApplyOptions = {}): Ap
             else if (f.op === "gusset" && Array.isArray(f.members) && f.members.includes(cmd.id)) features[k] = { ...f, members: f.members.map(to) };
           }
         }
+        // A renamed joint: its end plate follows.
+        if (features[i].op === "joint") for (let k = 0; k < features.length; k++) if (isObject(features[k]) && features[k].op === "endPlate" && features[k].joint === cmd.id) features[k] = { ...features[k], joint: renamed };
         // A reference to one of a renamed sketch's entities ({ sketch, entity }) follows it; any other use keeps the id.
         const users = features.filter((f) => isObject(f) && references(f, { sketchRefs: false }).includes(cmd.id)).map((f) => String((f as { id: unknown }).id));
         if (users.length) {
@@ -357,7 +359,7 @@ export function apply(input: unknown, cmd: Command, opts: ApplyOptions = {}): Ap
       // The drawing names features by id (balloons, member dimensions, hole callouts): it follows.
       if (next.id !== cmd.id && doc.drawing !== undefined) doc.drawing = renameInDrawing(doc.drawing, "feature", cmd.id, String(next.id));
       // A member, end cap or gusset that names its body by its id renames the body: its welds and material follow.
-      const byId = (f: Record<string, unknown>) => ((f.op === "member" || f.op === "endCap" || f.op === "gusset") && f.newBody === undefined) || !!defOf(f.op)?.bodyFromId?.(f);
+      const byId = (f: Record<string, unknown>) => ((f.op === "member" || f.op === "endCap" || f.op === "gusset" || f.op === "endPlate") && f.newBody === undefined) || !!defOf(f.op)?.bodyFromId?.(f);
       if (next.id !== cmd.id && byId(prev) && byId(next)) renameBodyRefs(doc, new Map([[cmd.id, String(next.id)]]));
       break;
     }
@@ -1196,7 +1198,7 @@ function renameBody(features: Record<string, unknown>[], from: string, to: strin
         if (f.newBody !== undefined) f.newBody = rename(f.newBody);
       }
     }
-    if ((f.op === "member" || f.op === "endCap" || f.op === "gusset") && (f.newBody ?? f.id) === from) f.newBody = to;
+    if ((f.op === "member" || f.op === "endCap" || f.op === "gusset" || f.op === "endPlate") && (f.newBody ?? f.id) === from) f.newBody = to;
     if (Array.isArray(f.bodies)) f.bodies = f.bodies.map(rename);
     if (f.op === "deleteBody" && Array.isArray(f.keep)) f.keep = f.keep.map(rename);
     if (f.op === "split") f.body = rename(f.body);
@@ -1539,6 +1541,7 @@ export function references(f: Record<string, unknown>, opts: { sketchRefs?: bool
   if ((f.op === "joint" || f.op === "gusset") && Array.isArray(f.members)) refs.push(...f.members.filter((m): m is string => typeof m === "string"));
   if (f.op === "joint" && typeof f.through === "string") refs.push(f.through);
   if (f.op === "endCap" && typeof f.member === "string") refs.push(f.member);
+  if (f.op === "endPlate" && typeof f.joint === "string") refs.push(f.joint);
   // A registry op says what it uses; any feature may stand on a plane, axis or point feature ({ "datum": id }).
   const d = defOf(f.op);
   const datumRefs = featureDatumRefs(f, d?.datumRefs);

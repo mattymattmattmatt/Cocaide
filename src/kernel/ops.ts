@@ -8,6 +8,7 @@ import type {
   CombineFeature,
   DatumRef,
   EndCapFeature,
+  EndPlateFeature,
   GussetFeature,
   MemberFeature,
   ProfileDef,
@@ -483,6 +484,55 @@ export function gussetTool(oc: OC, s: Scope, f: GussetFeature, node: Vec3, a: { 
   if (!outline.ok) throw new OpError(`the gusset's outline: ${outline.error}`);
   const tool = prism(oc, s, profileFaces(oc, s, { frame, regions: outline.regions, area: outline.area }), [0, 0, 0], scale3(m, f.thickness));
   if (!isValidShape(oc, s, tool)) throw new OpError("the gusset produced an invalid solid");
+  return tool;
+}
+
+/**
+ * A bolted end plate in a mitre joint: on the mitre plane through the node, as
+ * thick as the joint's gap, the two members' sections projected onto it and
+ * `margin` past them; a pair of holes `gauge` apart at each row, measured from
+ * the edge furthest up. In scope `s`.
+ */
+export function endPlateTool(oc: OC, s: Scope, f: EndPlateFeature, gap: number, node: Vec3, a: { f: MemberFeature; placed: PlacedSection }, b: { f: MemberFeature; placed: PlacedSection }, nodeName: string): TopoDS_Shape {
+  if (!(gap > 0)) throw new OpError(`${f.joint} has no gap: set its gap to the plate's thickness, so the members stop either side of it`);
+  const away = (m: typeof a): Vec3 => (m.f.fromNode === nodeName ? m.placed.dir : scale3(m.placed.dir, -1));
+  const da = away(a);
+  const db = away(b);
+  const n = normalize3(sub3(da, db));
+  if (len3(sub3(da, db)) < 1e-6) throw new OpError(`${a.f.id} and ${b.f.id} are in line at ${nodeName}: there is no mitre to put a plate in`);
+  // Each section carried along its member onto the mitre plane.
+  const onPlane: Vec3[] = [];
+  for (const [m, d] of [[a, da], [b, db]] as const) {
+    const foot = add3(m.f.from, scale3(m.placed.dir, dot3(sub3(node, m.f.from), m.placed.dir)));
+    for (const o of m.placed.outline) {
+      const p = add3(foot, o);
+      onPlane.push(sub3(p, scale3(d, dot3(sub3(p, node), n) / dot3(d, n))));
+    }
+  }
+  // "Up" on the plate: world +Z as far as the plate allows (else +Y).
+  const upWorld: Vec3 = Math.abs(n[2]) < 0.99 ? [0, 0, 1] : [0, 1, 0];
+  const y = normalize3(sub3(upWorld, scale3(n, dot3(upWorld, n))));
+  const x = normalize3(cross3(y, n));
+  const uv = onPlane.map((p): Vec2 => [dot3(sub3(p, node), x), dot3(sub3(p, node), y)]);
+  const lo: Vec2 = [Math.min(...uv.map((p) => p[0])) - f.margin, Math.min(...uv.map((p) => p[1])) - f.margin];
+  const hi: Vec2 = [Math.max(...uv.map((p) => p[0])) + f.margin, Math.max(...uv.map((p) => p[1])) + (f.marginTop ?? f.margin)];
+  const cx = (lo[0] + hi[0]) / 2;
+  const corners: Vec2[] = [lo, [hi[0], lo[1]], hi, [lo[0], hi[1]]];
+  const entities: Parameters<typeof buildProfile>[0] = corners.map((p, i) => ({ id: `e${i}`, type: "line" as const, start: p, end: corners[(i + 1) % 4] }));
+  for (const [i, r] of (f.holes?.rows ?? []).entries()) {
+    const yy = hi[1] - r;
+    if (yy - f.holes!.diameter / 2 <= lo[1] || r - f.holes!.diameter / 2 <= 0) throw new OpError(`holes.rows[${i}] (${r}) is off the plate: it is ${roundTo(hi[1] - lo[1], 1)} mm tall`);
+    for (const side of [-1, 1]) {
+      const xx = cx + (side * f.holes!.gauge) / 2;
+      if (xx - f.holes!.diameter / 2 <= lo[0] || xx + f.holes!.diameter / 2 >= hi[0]) throw new OpError(`holes.gauge (${f.holes!.gauge}) puts the holes off the plate: it is ${roundTo(hi[0] - lo[0], 1)} mm wide`);
+      entities.push({ id: `h${i}${side > 0 ? "r" : "l"}`, type: "circle" as const, center: [xx, yy], radius: f.holes!.diameter / 2 });
+    }
+  }
+  const outline = buildProfile(entities);
+  if (!outline.ok) throw new OpError(`the end plate's outline: ${outline.error}`);
+  const frame: Frame = { origin: sub3(node, scale3(n, gap / 2)), x, y, z: n };
+  const tool = prism(oc, s, profileFaces(oc, s, { frame, regions: outline.regions, area: outline.area }), [0, 0, 0], scale3(n, gap));
+  if (!isValidShape(oc, s, tool)) throw new OpError("the end plate produced an invalid solid");
   return tool;
 }
 

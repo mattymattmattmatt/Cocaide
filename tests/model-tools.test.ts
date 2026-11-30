@@ -317,7 +317,7 @@ describe("Pattern and Mirror", () => {
     ]);
     const none = harness(doc, view);
     run("tool.linearPattern", none.ctx);
-    expect(none.out.notices).toEqual([["error", "Select an extrude, cut, hole, member, revolve, sweep, loft or rib in the feature tree, then Pattern."]]);
+    expect(none.out.notices).toEqual([["error", "Select an extrude, cut, hole, member, end cap, gusset, end plate, revolve, sweep, loft or rib in the feature tree, then Pattern."]]);
   });
 
   it("mirror the selected feature about the part's middle, or the clicked body beside itself", () => {

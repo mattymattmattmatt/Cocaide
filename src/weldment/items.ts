@@ -317,7 +317,7 @@ function toItem(g: Group, numbered: { n: number; entry?: CutListItemEntry }, inp
   };
 }
 
-const PLATE_NAMES: Record<string, string> = { endCap: "End cap", gusset: "Gusset", extrude: "Plate", import: "Plate" };
+const PLATE_NAMES: Record<string, string> = { endCap: "End cap", gusset: "Gusset", endPlate: "End plate", extrude: "Plate", import: "Plate" };
 
 function totalsOf(items: CutItem[]): CutListResult["totals"] {
   const byProfile = new Map<string, ProfileTotal>();

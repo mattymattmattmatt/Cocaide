@@ -41,6 +41,7 @@ import {
   type Feature,
   type FilletFeature,
   type GussetFeature,
+  type EndPlateFeature,
   type HoleFeature,
   type JointFeature,
   type LinearPatternFeature,
@@ -536,6 +537,9 @@ function validateFeature(input: Record<string, unknown>, c: Checker, earlier: Ma
       break;
     case "gusset":
       feature = validateGusset(raw, c, earlier, ctx);
+      break;
+    case "endPlate":
+      feature = validateEndPlate(raw, c, earlier);
       break;
     case "mirror":
       feature = validateMirror(raw, c, earlier);
@@ -1847,7 +1851,7 @@ function validatePattern(
 
 /** A pattern's or mirror's seeds: `feature` (one) or `features` (several, different), each an earlier feature a pattern can repeat. */
 function seedList(raw: Record<string, unknown>, c: Checker, earlier: ReadonlyMap<string, string>, what: "pattern" | "mirror"): { feature: string } | { features: string[] } | null {
-  const repeats = what === "pattern" ? "a pattern repeats an extrude, cut, hole or member" : "a mirror repeats an extrude, cut, hole, member or linear or circular pattern";
+  const repeats = what === "pattern" ? "a pattern repeats an extrude, cut, hole, member or plate (end cap, gusset, end plate)" : "a mirror repeats an extrude, cut, hole, member, plate or linear or circular pattern";
   const ok = (op: string | undefined) => patternable(op) || (what === "mirror" && (op === "linearPattern" || op === "circularPattern"));
   const one = (v: unknown, path: string): boolean => {
     if (typeof v !== "string") c.fail(path, `must be the id of an earlier extrude, cut, hole or member (got ${describe(v)})`);
@@ -2289,6 +2293,33 @@ function validateEndCap(raw: Record<string, unknown>, c: Checker, earlier: Map<s
   const newBody = raw.newBody === undefined ? undefined : bodyName(raw.newBody, "newBody", c);
   if (c.errors.length || !member || thickness === undefined) return null;
   const f: EndCapFeature = { id: raw.id as string, op: "endCap", member: member.id, end: raw.end as EndCapFeature["end"], thickness };
+  if (newBody) f.newBody = newBody;
+  return f;
+}
+
+function validateEndPlate(raw: Record<string, unknown>, c: Checker, earlier: Map<string, string>): EndPlateFeature | null {
+  c.keys(raw, "", ["id", "op", "joint", "margin", "marginTop", "holes", "newBody"]);
+  if (typeof raw.joint !== "string" || earlier.get(raw.joint) !== "joint") c.fail("joint", `must be a mitre joint made before it (got ${describe(raw.joint)})`);
+  const margin = c.num(raw, "margin", "", { nonNegative: true });
+  const marginTop = raw.marginTop === undefined ? undefined : c.num(raw, "marginTop", "", { nonNegative: true });
+  let holes: EndPlateFeature["holes"];
+  if (raw.holes !== undefined) {
+    const h = raw.holes as Record<string, unknown>;
+    if (typeof h !== "object" || h === null || Array.isArray(h)) c.fail("holes", `must be { "diameter", "gauge", "rows": [...] } (got ${describe(raw.holes)})`);
+    else {
+      c.keys(h, "holes", ["diameter", "gauge", "rows"]);
+      const diameter = c.num(h, "diameter", "holes", { positive: true });
+      const gauge = c.num(h, "gauge", "holes", { positive: true });
+      const rows = Array.isArray(h.rows) && h.rows.length && h.rows.every((v) => typeof v === "number" && Number.isFinite(v) && v > 0) ? (h.rows as number[]) : undefined;
+      if (!rows) c.fail("holes.rows", `must be a list of distances from the plate's top edge, mm (got ${describe(h.rows)})`);
+      if (diameter !== undefined && gauge !== undefined && rows) holes = { diameter, gauge, rows };
+    }
+  }
+  const newBody = raw.newBody === undefined ? undefined : bodyName(raw.newBody, "newBody", c);
+  if (c.errors.length || margin === undefined) return null;
+  const f: EndPlateFeature = { id: raw.id as string, op: "endPlate", joint: raw.joint as string, margin };
+  if (marginTop !== undefined && marginTop !== margin) f.marginTop = marginTop;
+  if (holes) f.holes = holes;
   if (newBody) f.newBody = newBody;
   return f;
 }
@@ -2832,9 +2863,10 @@ class BodyNames {
         break;
       case "member":
       case "endCap":
-      case "gusset": {
+      case "gusset":
+      case "endPlate": {
         const name = f.newBody ?? f.id;
-        if (this.names.has(name)) c.fail(f.newBody ? "newBody" : "id", `a body "${name}" already exists; ${f.op === "member" ? "a member" : f.op === "endCap" ? "an end cap" : "a gusset"} is a body of its own`);
+        if (this.names.has(name)) c.fail(f.newBody ? "newBody" : "id", `a body "${name}" already exists; ${f.op === "member" ? "a member" : f.op === "endCap" ? "an end cap" : f.op === "endPlate" ? "an end plate" : "a gusset"} is a body of its own`);
         break;
       }
     }
@@ -2921,7 +2953,7 @@ class BodyNames {
       }
     } else if (f.op === "combine") {
       for (const t of f.tools) this.names.delete(t);
-    } else if (f.op === "member" || f.op === "endCap" || f.op === "gusset") {
+    } else if (f.op === "member" || f.op === "endCap" || f.op === "gusset" || f.op === "endPlate") {
       const name = f.newBody ?? f.id;
       this.add(name);
       if (f.op === "member") this.made.set(f.id, name);

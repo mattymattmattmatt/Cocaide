@@ -56,7 +56,7 @@ describe("validation", () => {
     doc.features.push({ id: "teleport_1", op: "teleport", sections: [] });
     expect(allErrors(validateDocument(doc))).toEqual([`teleport_1: op: unknown op "teleport" (supported: ${FEATURE_OPS.join(", ")})`]);
     // The built-in ops, then the registry's (src/features/docIndex.ts) after them.
-    expect(FEATURE_OPS.slice(0, 17)).toEqual(["sketch", "extrude", "cut", "hole", "fillet", "chamfer", "linearPattern", "circularPattern", "combine", "member", "joint", "endCap", "gusset", "mirror", "split", "move", "deleteBody"]);
+    expect(FEATURE_OPS.slice(0, 18)).toEqual(["sketch", "extrude", "cut", "hole", "fillet", "chamfer", "linearPattern", "circularPattern", "combine", "member", "joint", "endCap", "gusset", "endPlate", "mirror", "split", "move", "deleteBody"]);
     expect(FEATURE_OPS).toContain("scale");
   });
 

@@ -153,7 +153,7 @@ export function bodyFeatures(doc: RawDocument, name: string): string[] {
     if (f.op === "extrude" && (f.newBody ?? f.body ?? DEFAULT_BODY) === name) ids.add(id);
     else if ((f.op === "cut" || f.op === "hole") && only(f.bodies)) ids.add(id);
     else if (f.op === "combine" && f.target === name) ids.add(id);
-    else if ((f.op === "member" || f.op === "endCap" || f.op === "gusset") && (f.newBody ?? f.id) === name) ids.add(id);
+    else if ((f.op === "member" || f.op === "endCap" || f.op === "gusset" || f.op === "endPlate") && (f.newBody ?? f.id) === name) ids.add(id);
     else if ((f.op === "linearPattern" || f.op === "circularPattern") && seedIds(f).length > 0 && seedIds(f).every((s) => ids.has(s))) ids.add(id);
     else if (defOf(f.op)?.onlyBodies?.(f, (n) => n === name, doc)) ids.add(id);
   }

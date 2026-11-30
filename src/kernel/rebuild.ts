@@ -45,6 +45,7 @@ import {
   copyOut,
   type Drilled,
   endCapTool,
+  endPlateTool,
   fuseInto,
   gussetTool,
   memberTool,
@@ -352,6 +353,11 @@ function rebuildTraced(input: unknown, oc: OC, opts: RebuildOptions, trace: Prov
   const profiles = new Map<string, SketchProfile | null>();
   /** The tool of each extrude, cut and hole, and where it went, for patterns. Disposed before returning. */
   const tools = new Map<string, Seed>();
+  /** A plate (end cap, gusset, end plate): its body, and a seed a pattern or mirror can repeat as new bodies. */
+  const plate = (name: string, id: string, tool: TopoDS_Shape) => {
+    commit(new Map([[name, tool]]));
+    tools.set(id, { tool: copyOut(tool), kind: "fuse", newBody: name });
+  };
   /** Features that intersect: they leave no tool, so a pattern of one says why. */
   const intersected = new Set<string>();
   /** The face signatures each feature made that a fillet or chamfer treats "the edges of" (its features field). */
@@ -718,7 +724,7 @@ function rebuildTraced(input: unknown, oc: OC, opts: RebuildOptions, trace: Prov
           if (!m || !bodies.has(m.f.newBody ?? m.f.id)) throw new OpError(`${missing(raw.member, "member")}, so there is no end to cap`);
           const name = raw.newBody ?? raw.id;
           if (bodies.has(name)) throw new OpError(`a body "${name}" already exists; an end cap is a body of its own`);
-          scoped((s) => commit(new Map([[name, endCapTool(oc, s, raw, m.f, m.placed, shapes.ends.get(m.f.id))]])));
+          scoped((s) => plate(name, raw.id, endCapTool(oc, s, raw, m.f, m.placed, shapes.ends.get(m.f.id))));
           break;
         }
         case "gusset": {
@@ -729,7 +735,19 @@ function rebuildTraced(input: unknown, oc: OC, opts: RebuildOptions, trace: Prov
           });
           const name = raw.newBody ?? raw.id;
           if (bodies.has(name)) throw new OpError(`a body "${name}" already exists; a gusset is a body of its own`);
-          scoped((s) => commit(new Map([[name, gussetTool(oc, s, raw, v.nodes[raw.node], a, b)]])));
+          scoped((s) => plate(name, raw.id, gussetTool(oc, s, raw, v.nodes[raw.node], a, b)));
+          break;
+        }
+        case "endPlate": {
+          const j = joints.find((g) => g.id === raw.joint);
+          if (!j || suppressed.has(raw.joint)) throw new OpError(`${missing(raw.joint, "joint")}, so there is no corner for the end plate`);
+          if (j.type !== "mitre") throw new OpError(`${raw.joint} is a ${j.type} joint: an end plate goes in a mitre`);
+          const pair = (shapes.shaped.get(raw.joint) ?? []).map((id) => frame.get(id)).filter((m): m is NonNullable<typeof m> => !!m && bodies.has(m.f.newBody ?? m.f.id));
+          if (pair.length < 2) throw new OpError(`${raw.joint}'s members did not build, so there is no corner for the end plate`);
+          const name = raw.newBody ?? raw.id;
+          if (bodies.has(name)) throw new OpError(`a body "${name}" already exists; an end plate is a body of its own`);
+          const gap = typeof j.gap === "number" ? j.gap : 0;
+          scoped((s) => plate(name, raw.id, endPlateTool(oc, s, raw, gap, v.nodes[j.node], pair[0], pair[1], j.node)));
           break;
         }
         case "combine": {
