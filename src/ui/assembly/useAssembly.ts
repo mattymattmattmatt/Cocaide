@@ -2,7 +2,7 @@
 // built in the kernel worker, the scene on screen, the solve, what is
 // selected, and every edit as one undo step with the mates solved.
 
-import { expandPatterns } from "../../assembly/patterns";
+import { expandPatterns, numberOf } from "../../assembly/patterns";
 import { documentParameters } from "../../doc/parameters";
 import { isMeshPart, meshSpecOf, scaleForSize, type MeshSpec } from "../../mesh/meshPart";
 import { glbPart } from "../../mesh/glbPart";
@@ -11,7 +11,7 @@ import { componentCount, isSubAssembly, subAssemblyKey, subAssemblyView } from "
 import { explodeOffsets } from "../../doc/assembly";
 import { autoExplode, explodeWithout, withOffset } from "../../assembly/explode";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { nextComponentId, nextMateId, SELF, validateAssembly } from "../../doc/assembly";
+import { nextComponentId, nextMateId, SELF, validateAssembly, writtenAssembly } from "../../doc/assembly";
 import type { ComponentPattern } from "../../doc/types";
 import type { Command, RawDocument } from "../../doc/commands";
 import { geometryKey } from "../../doc/drawing";
@@ -63,7 +63,7 @@ interface Picked {
 
 export function useAssembly(o: AssemblyOptions) {
   const { doc } = o;
-  const asm = useMemo((): Assembly | null => (doc?.assembly === undefined ? null : validateAssembly(doc.assembly, new Checker("document"))), [doc]);
+  const asm = useMemo((): Assembly | null => (doc?.assembly === undefined ? null : validateAssembly(doc.assembly, new Checker("document"), documentParameters(doc))), [doc]);
   const [views, setViews] = useState<Map<string, RebuildView>>(new Map());
   const keys = useRef(new Map<string, string>());
   const [selection, setSelection] = useState<Selection>(EMPTY_SELECTION);
@@ -189,7 +189,7 @@ export function useAssembly(o: AssemblyOptions) {
         const s = solveAssembly(out, views);
         out = placed(out, new Map([...s.placements].filter(([id]) => !out!.components.find((k) => k.id === id)?.fixed)));
       }
-      const problem = o.dispatch({ type: "setAssembly", assembly: out as unknown as Record<string, unknown> | null, label });
+      const problem = o.dispatch({ type: "setAssembly", assembly: (out && writtenAssembly(out)) as unknown as Record<string, unknown> | null, label });
       if (problem) o.notice(problem, "error");
       setClashes(null);
       return problem;
@@ -257,6 +257,23 @@ export function useAssembly(o: AssemblyOptions) {
   };
 
   const insertSelf = () => insert(SELF, typeof doc?.name === "string" ? doc.name : "part");
+
+  /** Another of a component: its part, turned as it is, a little along X from it (not fixed, no mates), selected. */
+  const duplicate = (id: string) => {
+    const a = base();
+    const k = a.components.find((c) => c.id === id);
+    if (!k) return;
+    const nid = nextComponentId(a, partName(doc as Record<string, unknown>, k.part));
+    const size = partSize(views.get(k.part) ?? ({ faces: [], edges: [] } as never));
+    const at = (k.at ?? [0, 0, 0]).map((v, i) => (i === 0 ? Math.round((v + Math.max(10, size * 1.2)) * 1000) / 1000 : v)) as Vec3;
+    const { fixed: _f, hidden: _h, ...rest } = k;
+    void _f;
+    void _h;
+    if (!commit({ ...a, components: [...a.components, { ...rest, id: nid, at }] }, `Duplicate ${id}`, false)) {
+      setItem({ kind: "component", id: nid });
+      o.notice(`${nid} is a copy of ${id}, beside it: move it (Position), or mate it.`, "info");
+    }
+  };
 
   /**
    * A part document (from a file or an example) carried in the assembly and put in. The same part again is used
@@ -588,6 +605,13 @@ export function useAssembly(o: AssemblyOptions) {
 
   const editMate = (id: string, patch: Partial<Mate>, label: string) => {
     const a = base();
+    // A typed number drops the expression; an =expression is worked out against the part's parameters.
+    if ("value" in patch && !("expr" in patch)) patch = { ...patch, expr: undefined };
+    if (patch.expr !== undefined) {
+      const v = numberOf(patch.expr, documentParameters(doc));
+      if (!Number.isFinite(v)) return void o.notice(`${patch.expr}: doesn't work out (the part's parameters and dimensions can be used)`, "error");
+      patch = { ...patch, value: v };
+    }
     const next = { ...a, mates: (a.mates ?? []).map((m) => (m.id === id ? clean({ ...m, ...patch }) : m)) };
     commit(next, label);
   };
@@ -990,6 +1014,7 @@ export function useAssembly(o: AssemblyOptions) {
     mateChoices,
     pick,
     insertSelf,
+    duplicate,
     insertFile,
     meshInfo,
     setMeshSize,

@@ -98,6 +98,8 @@ export interface Interference {
   bodies: [string, string];
   /** mm³ the two share. */
   volume: number;
+  /** How thick what they share is, about (mm: twice its volume over its area): a hair for faces that only touch. */
+  depth?: number;
 }
 
 /** The volume properties of a shape (volume, centre, moments), integrated as exactly as its faces need. */
@@ -207,8 +209,8 @@ function measureBody(oc: OC, s: Scope, name: string, body: TopoDS_Shape, materia
   };
 }
 
-/** Pairs of bodies that share volume. Only pairs whose boxes meet are tested. */
-export function interference(oc: OC, s: Scope, bodies: Map<string, TopoDS_Shape>): Interference[] {
+/** Pairs of bodies that share volume. Only pairs whose boxes meet are tested. With `depth`, how thick each overlap is. */
+export function interference(oc: OC, s: Scope, bodies: Map<string, TopoDS_Shape>, depth = false): Interference[] {
   const list = [...bodies].map(([name, shape]) => ({ name, shape, box: boundingBoxOf(oc, s, shape) }));
   const out: Interference[] = [];
   for (let i = 0; i < list.length; i++) {
@@ -218,8 +220,11 @@ export function interference(oc: OC, s: Scope, bodies: Map<string, TopoDS_Shape>
       if (!a.box || !b.box || ![0, 1, 2].every((k) => a.box!.min[k] < b.box!.max[k] - TOL && b.box!.min[k] < a.box!.max[k] - TOL)) continue;
       const common = s.track(new oc.BRepAlgoAPI_Common(a.shape, b.shape, s.track(new oc.Message_ProgressRange())));
       if (!common.IsDone()) continue;
-      const v = volumeOf(oc, s, s.track(common.Shape()));
-      if (v > 1e-6) out.push({ bodies: [a.name, b.name], volume: roundTo(v, 6) });
+      const shared = s.track(common.Shape());
+      const v = volumeOf(oc, s, shared);
+      if (v <= 1e-6) continue;
+      const area = depth ? areaOf(oc, s, shared) : 0;
+      out.push({ bodies: [a.name, b.name], volume: roundTo(v, 6), ...(area > 0 ? { depth: roundTo((2 * v) / area, 6) } : {}) });
     }
   }
   return out;

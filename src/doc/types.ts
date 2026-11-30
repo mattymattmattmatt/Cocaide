@@ -138,8 +138,10 @@ export interface Mate {
   type: MateType;
   a: MateRef;
   b: MateRef;
-  /** distance: mm between them; angle: degrees. */
+  /** distance: mm between them; angle: degrees. In the file it may be an =expression of the part's parameters. */
   value?: number;
+  /** The value as written when it is an =expression (value is what it works out to); not a key of its own in the file. */
+  expr?: string;
   /**
    * Which way round. Coincident and distance between flat faces: face to face unless "aligned" (normals the same way).
    * Parallel, concentric, and coincident axes or edges: "aligned" (the same direction) or "opposed" (opposite); with

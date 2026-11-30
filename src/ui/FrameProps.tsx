@@ -134,8 +134,8 @@ export function MemberProps({
           />
         )}
       </Field>
-      <EndCutField end="cutStart" label="From end cut" cut={f.cutStart as Raw | undefined} planes={planeChoices(view)} update={update} />
-      <EndCutField end="cutEnd" label="To end cut" cut={f.cutEnd as Raw | undefined} planes={planeChoices(view)} update={update} />
+      <EndCutField end="cutStart" label={`From end cut${endWhere(from, to, f.from)}`} cut={f.cutStart as Raw | undefined} planes={planeChoices(view)} update={update} />
+      <EndCutField end="cutEnd" label={`To end cut${endWhere(to, from, f.to)}`} cut={f.cutEnd as Raw | undefined} planes={planeChoices(view)} update={update} />
       <Field label="Rotation" unit="°" hint="About the member's line">
         <NumberInput value={(f.rotation as NumberValue) ?? 0} onCommit={(v) => update({ rotation: v === 0 ? null : v })} testId="prop-rotation" />
       </Field>
@@ -184,6 +184,21 @@ export function MemberProps({
       )}
     </>
   );
+}
+
+/**
+ * Where an end is, for its cut's label: " (top, node C)" — a member drawn down from the eave has its From end at the
+ * top, and a cut meant for its foot would otherwise go on its head.
+ */
+function endWhere(p: Vec3 | null, q: Vec3 | null, value: unknown): string {
+  const node = typeof value === "string" ? `node ${value}` : "";
+  let pos = "";
+  if (p && q) {
+    const dz = p[2] - q[2];
+    if (Math.abs(dz) > 0.2 * Math.hypot(p[0] - q[0], p[1] - q[1]) && Math.abs(dz) > 1e-6) pos = dz > 0 ? "top" : "bottom";
+  }
+  const words = [pos, node].filter(Boolean).join(", ");
+  return words ? ` (${words})` : "";
 }
 
 /** The planes an end can be cut on: the default planes, then the part's plane features. */

@@ -6,7 +6,8 @@
 
 import { isMeshPart } from "../mesh/meshPart";
 import { autoExplode, explodeWithout } from "./explode";
-import { nextComponentId, nextMateId, SELF, validateAssembly } from "../doc/assembly";
+import { nextComponentId, nextMateId, SELF, validateAssembly, writtenAssembly } from "../doc/assembly";
+import { documentParameters } from "../doc/parameters";
 import type { Command, RawDocument } from "../doc/commands";
 import { geometryKey } from "../doc/drawing";
 import type { Assembly, AssemblyComponent, ExplodeStep, Mate, MateRef, Vec3 } from "../doc/types";
@@ -56,7 +57,7 @@ const fail = (error: string): AssemblyOutcome => ({ ok: false, error });
 function current(doc: RawDocument): { asm: Assembly | null; errors: string[] } {
   if (doc.assembly === undefined) return { asm: null, errors: [] };
   const c = new Checker("document");
-  return { asm: validateAssembly(doc.assembly, c), errors: c.errors };
+  return { asm: validateAssembly(doc.assembly, c, documentParameters(doc)), errors: c.errors };
 }
 
 /** Each part the assembly uses, built. */
@@ -106,7 +107,7 @@ async function summary(env: AssemblyEnv, asm: Assembly): Promise<Raw> {
 
 /** The assembly with an edit, solved, as the one command; refused when the mates then don't hold (`strict`). */
 async function commit(env: AssemblyEnv, next: Assembly, label: string, opts: { strict?: string[]; extra?: Raw } = {}): Promise<AssemblyOutcome> {
-  const doc = { ...env.doc, assembly: next } as RawDocument;
+  const doc = { ...env.doc, assembly: writtenAssembly(next) } as RawDocument;
   const { views, problems } = await topologies(env, next, doc);
   let out = next;
   let report: Raw = {};
@@ -130,7 +131,7 @@ async function commit(env: AssemblyEnv, next: Assembly, label: string, opts: { s
   }
   return {
     ok: true,
-    command: { type: "setAssembly", assembly: out as unknown as Raw, label },
+    command: { type: "setAssembly", assembly: writtenAssembly(out) as unknown as Raw, label },
     result: { ...opts.extra, components: out.components.map((k) => ({ id: k.id, at: k.at ?? [0, 0, 0], rotation: k.rotation ?? [0, 0, 0], ...(k.fixed ? { fixed: true } : {}) })), ...report, ...(problems.length ? { problems } : {}) },
   };
 }
@@ -266,7 +267,7 @@ export async function runAssemblyTool(name: string, input: unknown, env: Assembl
       }
       const next = { ...base, mates: [...(base.mates ?? []), m] };
       const c = new Checker("document");
-      validateAssembly(next, c);
+      validateAssembly(next, c, documentParameters(env.doc));
       if (c.errors.length) return fail(c.errors.join("; "));
       // A lock keeps where the parts are now: say so (and that a part not mated into place yet is locked where it lies).
       const loose = m.type === "lock" || m.lockRotation ? [m.a.component, m.b.component].filter((c) => !base.components.find((k) => k.id === c)?.fixed && !(base.mates ?? []).some((x) => !x.suppressed && (x.a.component === c || x.b.component === c))) : [];
@@ -288,7 +289,7 @@ export async function runAssemblyTool(name: string, input: unknown, env: Assembl
       if (nm.value === null) delete nm.value;
       const next = { ...base, mates: (base.mates ?? []).map((x) => (x.id === m.id ? nm : x)) };
       const c = new Checker("document");
-      validateAssembly(next, c);
+      validateAssembly(next, c, documentParameters(env.doc));
       if (c.errors.length) return fail(c.errors.join("; "));
       return commit(env, next, `Edit ${m.id}`, nm.suppressed ? {} : { strict: [m.id] });
     }

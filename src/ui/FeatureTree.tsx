@@ -596,7 +596,7 @@ export function FeatureTree({
               )}
               {f.op === "endCap" && <span className="feature-body">on {String(f.member)}</span>}
               {f.op === "gusset" && <span className="feature-body">at {String(f.node)}</span>}
-              {f.op === "mirror" && <span className="feature-body">{Array.isArray(f.bodies) ? (f.bodies as string[]).join(", ") : String(f.feature)}{f.merge ? ", merged" : ""}</span>}
+              {f.op === "mirror" && <span className="feature-body">{Array.isArray(f.bodies) ? (f.bodies as string[]).join(", ") : Array.isArray(f.features) ? (f.features as string[]).join(", ") : String(f.feature ?? "")}{f.merge ? ", merged" : ""}</span>}
               {f.op === "split" && <span className="feature-body">{String(f.body)}{f.newBody ? ` → ${String(f.newBody)}` : ""}</span>}
               {f.op === "move" && <span className="feature-body">{f.copy ? "copy " : ""}{Array.isArray(f.bodies) ? (f.bodies as string[]).join(", ") : ""}</span>}
               {f.op === "deleteBody" && <span className="feature-body">{Array.isArray(f.keep) ? `keep ${(f.keep as string[]).join(", ")}` : Array.isArray(f.bodies) ? (f.bodies as string[]).join(", ") : ""}</span>}

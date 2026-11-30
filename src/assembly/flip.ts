@@ -88,5 +88,11 @@ export function startingWay(type: Mate["type"], a: { kind: string; normal?: Vec3
       return Math.abs(off - Math.abs(a.radius - b.radius)) < Math.abs(off - (a.radius + b.radius)) ? { flip: true } : {};
     }
   }
+  // A distance from a plane (a flat face, a datum plane): on the side the other thing is on now, so mating doesn't
+  // throw it through to the other side (the solver measures it in front of the plane unless flipped).
+  if (type === "distance") {
+    const [plane, other] = a.kind === "plane" ? [a, b] : b.kind === "plane" ? [b, a] : [null, null];
+    if (plane?.normal && plane.point && other?.point && dot([other.point[0] - plane.point[0], other.point[1] - plane.point[1], other.point[2] - plane.point[2]], plane.normal) < -1e-9) return { flip: true };
+  }
   return {};
 }

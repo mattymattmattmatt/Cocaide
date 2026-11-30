@@ -122,7 +122,18 @@ describe("sub-assemblies in the kernel", () => {
     expect(r[0].components.sort()).toEqual(["block-1", "shed-1"]);
     // 25 × 50 × 50 of the block is inside wall-2 (x 300 to 400).
     expect(r[0].volume).toBeCloseTo(25 * 50 * 50, 0);
+    // How thick it is (twice its volume over its area): 25 × 50 × 50 has area 2·(25·50·2 + 50·50) = 10000.
+    expect(r[0].depth).toBeCloseTo((2 * 25 * 50 * 50) / 10000, 1);
   }, 120000);
+
+  it("two blocks face to face share next to nothing, and that little is a hair thick", () => {
+    const parts = { a: block("a", 120, 10, 150), b: block("b", 50, 50, 50) };
+    const r = scoped((s) => assemblyInterference(oc, s, parts, [
+      { id: "a-1", part: "a", R: [[1, 0, 0], [0, 1, 0], [0, 0, 1]], t: [0, 0, 0] },
+      { id: "b-1", part: "b", R: [[1, 0, 0], [0, 1, 0], [0, 0, 1]], t: [10, 10, 10] },
+    ]));
+    for (const c of r) expect(c.depth ?? 0).toBeLessThan(0.01);
+  });
 
   it("in a STEP file as one named solid (its walls in it)", () => {
     const I = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];

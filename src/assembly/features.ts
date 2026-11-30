@@ -167,7 +167,7 @@ export interface Clash {
  * numbers) left out, and a bolt in a tapped hole of its size marked expected,
  * not a clash — the thread is drawn, not modelled.
  */
-export function sortClashes(asm: Assembly, clashes: { components: [string, string]; volume: number }[], partOf: (componentId: string) => PartTopology | undefined): Clash[] {
+export function sortClashes(asm: Assembly, clashes: { components: [string, string]; volume: number; depth?: number }[], partOf: (componentId: string) => PartTopology | undefined): Clash[] {
   const cyl = (r: MateRef) => {
     const t = partOf(r.component);
     if (!t || !r.face) return undefined;
@@ -186,8 +186,13 @@ export function sortClashes(asm: Assembly, clashes: { components: [string, strin
       return !!thread && Math.abs(thread.major - 2 * boss.c.radius) < 0.3;
     });
   return clashes
-    .filter((c) => c.volume >= 0.01)
-    .map((c) => (threaded(c.components[0], c.components[1]) ? { ...c, expected: "a bolt in its tapped hole (the thread is cosmetic)" } : c));
+    // Touching: a speck, or a sliver a hundredth of a millimetre thick where flat faces lie on each other (a cleat on a
+    // purlin's web, over its whole face, comes out a few mm³ by the numbers).
+    .filter((c) => c.volume >= 0.01 && !(c.depth !== undefined && c.depth < 0.01))
+    .map((x) => {
+      const c = { components: x.components, volume: x.volume };
+      return threaded(c.components[0], c.components[1]) ? { ...c, expected: "a bolt in its tapped hole (the thread is cosmetic)" } : c;
+    });
 }
 
 export interface MateSuggestion {

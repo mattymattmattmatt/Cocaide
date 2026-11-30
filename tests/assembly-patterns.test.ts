@@ -34,3 +34,49 @@ describe("component patterns", () => {
     expect(assemblyBom(doc)!.items[0].quantity).toBe(4);
   });
 });
+
+describe("mate values as =expressions", () => {
+  const two = (value: unknown) => ({
+    parts: { cleat: block },
+    components: [{ id: "a", part: "cleat", fixed: true }, { id: "b", part: "cleat" }],
+    mates: [{ id: "distance_1", type: "distance", a: { component: "a", datum: "Right" }, b: { component: "b", datum: "Right" }, value }],
+  });
+  it("works the value out from the part's parameters and keeps what was written", async () => {
+    const { writtenAssembly } = await import("../src/doc/assembly");
+    const c = new Checker("document");
+    const a = validateAssembly(two("=d/2"), c, { d: 359 })!;
+    expect(c.errors).toEqual([]);
+    expect(a.mates![0]).toMatchObject({ value: 179.5, expr: "=d/2" });
+    // Written back as the expression; read again (as the tools do) it is the same.
+    expect(writtenAssembly(a).mates![0]).not.toHaveProperty("expr");
+    expect(writtenAssembly(a).mates![0].value).toBe("=d/2");
+    const again = validateAssembly(a, new Checker("document"), { d: 400 })!;
+    expect(again.mates![0]).toMatchObject({ value: 200, expr: "=d/2" });
+  });
+  it("an expression that doesn't work out is an error on the mate", () => {
+    const c = new Checker("document");
+    validateAssembly(two("=nope*2"), c, {});
+    expect(c.errors.join()).toMatch(/mates\[0\]\.value/);
+  });
+});
+
+describe("found detailing the warehouse", () => {
+  it("a distance mate from a plane starts on the side the other thing is on", async () => {
+    const { startingWay } = await import("../src/assembly/flip");
+    const plane = { kind: "plane", normal: [1, 0, 0] as [number, number, number], point: [0, 0, 0] as [number, number, number] };
+    expect(startingWay("distance", plane, { kind: "plane", normal: [1, 0, 0], point: [-24100, 0, 0] })).toEqual({ flip: true });
+    expect(startingWay("distance", plane, { kind: "plane", normal: [1, 0, 0], point: [500, 0, 0] })).toEqual({});
+    // The plane second: measured from it to the first.
+    expect(startingWay("distance", { kind: "point", point: [0, 0, -5] }, { kind: "plane", normal: [0, 0, 1], point: [0, 0, 0] })).toEqual({ flip: true });
+  });
+  it("faces lying on each other (a sliver a hair thick) are touching, not interference", async () => {
+    const { sortClashes } = await import("../src/assembly/features");
+    const a = { components: [] } as never;
+    const out = sortClashes(a, [
+      { components: ["warehouse-1", "cleat-1"], volume: 4.02, depth: 0.0002 },
+      { components: ["warehouse-1", "base-plate-1"], volume: 8219, depth: 9.5 },
+      { components: ["x", "y"], volume: 0.001 },
+    ], () => undefined);
+    expect(out).toEqual([{ components: ["warehouse-1", "base-plate-1"], volume: 8219 }]);
+  });
+});

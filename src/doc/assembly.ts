@@ -4,6 +4,9 @@
 
 import { MATE_TYPES, type Assembly, type AssemblyComponent, type ExplodeStep, type ComponentPattern, type NumberOrExpr, type Mate, type MateRef, type Vec3 } from "./types";
 import { Checker, checkAppearance, validateEdgeSelector, validateFaceSelector } from "./validate";
+import { evaluateWith, recordLookup } from "./expr";
+
+const isExpression = (v: unknown): v is string => typeof v === "string" && v.startsWith("=");
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const describe = (v: unknown) => (v === undefined ? "nothing" : JSON.stringify(v));
@@ -12,8 +15,11 @@ const describe = (v: unknown) => (v === undefined ? "nothing" : JSON.stringify(v
 export const SELF = "self";
 export const MATE_DATUMS = ["Top", "Front", "Right", "X", "Y", "Z", "Origin"] as const;
 
-/** The assembly as written, checked; null with the errors when it can't be read at all. */
-export function validateAssembly(raw: unknown, c: Checker): Assembly | null {
+/**
+ * The assembly as written, checked; null with the errors when it can't be read at all. A distance or angle mate's
+ * value may be an =expression, worked out against `params` (the document's parameters and dimensions).
+ */
+export function validateAssembly(raw: unknown, c: Checker, params: Record<string, number> = {}): Assembly | null {
   if (!isObject(raw)) {
     c.fail("assembly", `must be { "components": [...], "mates"?: [...], "parts"?: {...} } (got ${describe(raw)})`);
     return null;
@@ -65,6 +71,11 @@ export function validateAssembly(raw: unknown, c: Checker): Assembly | null {
       raw.mates.forEach((x, i) => {
         const at = `assembly.mates[${i}]`;
         if (!isObject(x)) return c.fail(at, `must be a mate { "id", "type", "a", "b" } (got ${describe(x)})`);
+        // A mate read before (its expression kept beside what it worked out to) is checked as it was written.
+        if (typeof x.expr === "string") {
+          const { expr: written, ...rest } = x;
+          x = { ...rest, value: written };
+        }
         c.keys(x, at, ["id", "type", "a", "b", "value", "aligned", "opposed", "flip", "suppressed", "min", "max", "lockRotation", "relative", "about"]);
         if (typeof x.id !== "string" || !x.id) return c.fail(`${at}.id`, `must be a name (got ${describe(x.id)})`);
         if (mates.some((m) => m.id === x.id)) return c.fail(`${at}.id`, `"${x.id}" is another mate's id`);
@@ -74,16 +85,24 @@ export function validateAssembly(raw: unknown, c: Checker): Assembly | null {
         if (!a || !b) return;
         if (a.component === b.component) return c.fail(at, `mates two things of one component ("${a.component}"): a mate holds two components together`);
         const needs = x.type === "distance" || x.type === "angle";
+        let expr: string | undefined;
+        if (needs && isExpression(x.value)) {
+          expr = x.value as string;
+          const r = evaluateWith(expr, recordLookup(params));
+          if (!r.ok) return c.fail(`${at}.value`, `${expr}: ${r.error}`);
+          x = { ...x, value: r.value };
+        }
         if (needs && typeof x.value !== "number") return c.fail(`${at}.value`, `${x.type === "distance" ? "a distance mate needs the distance (mm)" : "an angle mate needs the angle (degrees)"} (got ${describe(x.value)})`);
         if (!needs && x.value !== undefined) return c.fail(`${at}.value`, `a ${x.type} mate takes no value`);
         // A signed angle (measured about a direction) runs −360 to 360; one without a direction 0 to 180.
         const signed = x.type === "angle" && x.about !== undefined;
-        if (x.about !== undefined && (x.type !== "angle" || !Array.isArray(x.about) || x.about.length !== 3 || !x.about.every((v) => typeof v === "number" && Number.isFinite(v)) || Math.hypot(...(x.about as number[])) < 1e-9))
+        if (x.about !== undefined && (x.type !== "angle" || !Array.isArray(x.about) || x.about.length !== 3 || !x.about.every((v: unknown) => typeof v === "number" && Number.isFinite(v)) || Math.hypot(...(x.about as number[])) < 1e-9))
           return c.fail(`${at}.about`, x.type !== "angle" ? "only an angle mate is measured about a direction" : `must be a direction [x, y, z] (got ${describe(x.about)})`);
         if (x.type === "angle" && !signed && ((x.value as number) < 0 || (x.value as number) > 180)) return c.fail(`${at}.value`, `must be 0 to 180 degrees (got ${x.value})`);
         if (signed && Math.abs(x.value as number) > 360) return c.fail(`${at}.value`, `must be −360 to 360 degrees (got ${x.value})`);
         const mate: Mate = { id: x.id, type: x.type as Mate["type"], a, b };
         if (needs) mate.value = x.value as number;
+        if (expr) mate.expr = expr;
         if (x.aligned === true && x.opposed === true) return c.fail(at, "can't be both aligned and opposed: one way round or the other");
         // A limit: a range for a distance or an angle.
         if (x.min !== undefined || x.max !== undefined) {
@@ -223,4 +242,10 @@ export function nextComponentId(assembly: Assembly | undefined, base: string): s
 export function nextMateId(assembly: Assembly | undefined, type: string): string {
   const taken = new Set((assembly?.mates ?? []).map((m) => m.id));
   for (let i = 1; ; i++) if (!taken.has(`${type}${i}`)) return `${type}${i}`;
+}
+
+/** The assembly to write: a mate worked out from an =expression keeps the expression as its value. */
+export function writtenAssembly(asm: Assembly): Assembly {
+  if (!asm.mates?.some((m) => m.expr !== undefined)) return asm;
+  return { ...asm, mates: asm.mates.map(({ expr, ...m }) => (expr !== undefined ? ({ ...m, value: expr } as unknown as Mate) : m)) };
 }

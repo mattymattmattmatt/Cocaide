@@ -429,7 +429,7 @@ export function validateDocument(input: unknown, opts: ValidateOptions = {}): Va
   }
   if (input.assembly !== undefined) {
     const assembly = new Checker("document");
-    result.assembly = validateAssembly(input.assembly, assembly);
+    result.assembly = validateAssembly(input.assembly, assembly, documentParameters(input));
     result.assemblyErrors = assembly.errors;
   }
   if (input.drawing !== undefined) {

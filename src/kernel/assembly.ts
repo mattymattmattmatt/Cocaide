@@ -88,6 +88,6 @@ export function assemblySTEP(oc: OC, s: Scope, name: string, parts: Record<strin
 }
 
 /** Pairs of components that share volume, with how much. */
-export function assemblyInterference(oc: OC, s: Scope, parts: Record<string, unknown>, components: PlacedComponent[]): { components: [string, string]; volume: number }[] {
-  return withAssemblyShapes(oc, s, parts, components, (shapes) => interference(oc, s, new Map(shapes.map((x) => [x.name, x.shape]))).map((i) => ({ components: i.bodies, volume: i.volume })));
+export function assemblyInterference(oc: OC, s: Scope, parts: Record<string, unknown>, components: PlacedComponent[]): { components: [string, string]; volume: number; depth?: number }[] {
+  return withAssemblyShapes(oc, s, parts, components, (shapes) => interference(oc, s, new Map(shapes.map((x) => [x.name, x.shape])), true).map((i) => ({ components: i.bodies, volume: i.volume, ...(i.depth !== undefined ? { depth: i.depth } : {}) })));
 }

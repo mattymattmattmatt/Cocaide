@@ -263,6 +263,7 @@ export function AssemblyMain({
         { label: k.hidden ? "Show" : "Hide", icon: k.hidden ? "eye" : "eyeOff", onClick: () => a.editComponent(k.id, { hidden: !k.hidden }, `${k.hidden ? "Show" : "Hide"} ${k.id}`, false) },
         { label: k.fixed ? "Float" : "Fix", icon: "fix", onClick: () => a.editComponent(k.id, { fixed: !k.fixed }, `${k.fixed ? "Float" : "Fix"} ${k.id}`, false) },
         { label: "Isolate", icon: "isolate", onClick: () => a.setIsolated([k.id]) },
+        { label: "Duplicate", icon: "copy" as const, hint: "Another of it, beside it", onClick: () => a.duplicate(k.id), testId: "asm-ctx-duplicate" },
         ...(onEditPart ? [{ label: "Edit part", icon: "model" as const, onClick: () => onEditPart(k.part) }] : []),
         ...(k.part !== SELF ? [{ label: "Replace from file…", icon: "open" as const, onClick: () => void a.replacePart(k.part) }] : []),
         "sep",
@@ -533,6 +534,10 @@ function AssemblyProps({ a, onEditPart }: { a: AssemblyWorkspace; onEditPart?: (
             Edit part
           </button>
           )}
+          <button type="button" onClick={() => a.duplicate(k.id)} title="Another of this component, turned as it is, beside it (then move it or mate it)" data-testid="asm-duplicate">
+            <Icon name="copy" size={14} />
+            Duplicate
+          </button>
           {k.part !== SELF && (
             <button type="button" onClick={() => void a.replacePart(k.part)} title={mesh ? "Put a newer copy of the model in from its .glb file: it keeps the size it was given" : "Put a newer copy of the part in from its file (.cocaide.json or STEP): every component using it updates, where it is; mates find their faces again where they still exist"} data-testid="asm-replace-part">
               <Icon name="open" size={14} />
@@ -653,7 +658,7 @@ function AssemblyProps({ a, onEditPart }: { a: AssemblyWorkspace; onEditPart?: (
             <>
               {!limited && (
                 <Field label={m.type === "distance" ? "Distance" : "Angle"} unit={unit}>
-                  <NumberInput value={m.value ?? 0} onCommit={(v) => a.editMate(m.id, { value: Number(v) }, `Edit ${m.id}`)} testId="asm-prop-mate-value" />
+                  <NumberInput value={m.expr ?? m.value ?? 0} onCommit={(v) => a.editMate(m.id, typeof v === "string" && v.startsWith("=") ? { expr: v } : { value: Number(v) }, `Edit ${m.id}`)} testId="asm-prop-mate-value" />
                 </Field>
               )}
               <label className="check" title="A range instead of one value: the parts can be anywhere from min to max (a slide that stops, a hinge that opens so far); dragging a part stops at the limits">
