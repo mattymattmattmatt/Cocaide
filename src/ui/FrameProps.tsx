@@ -82,6 +82,19 @@ export function MemberProps({
   const measured = view?.measurements?.members.find((m) => m.id === f.id);
   const alike = doc.features.filter((g) => g.op === "member" && g.profile === f.profile && g.size === f.size);
   const onNodes = typeof f.from === "string" || typeof f.to === "string";
+  /** An end cut set; a plane feature made after the member (just made for this cut) moves up above it first, in the same step. */
+  const cutUpdate = (p: Raw) => {
+    const cut = (p.cutStart ?? p.cutEnd) as Raw | null | undefined;
+    const datum = (cut?.to as Raw | undefined)?.datum;
+    const here = doc.features.findIndex((g) => g.id === f.id);
+    const there = typeof datum === "string" ? doc.features.findIndex((g) => g.id === datum) : -1;
+    if (actions && here >= 0 && there > here) {
+      const problem = actions.onBatch([{ type: "reorderFeature", id: datum as string, index: here }, { type: "updateFeature", id: String(f.id), patch: p }]);
+      if (problem) actions.onError?.(problem);
+      return;
+    }
+    return update(p);
+  };
   return (
     <>
       <Field label="Profile">
@@ -136,8 +149,8 @@ export function MemberProps({
           />
         )}
       </Field>
-      <EndCutField end="cutStart" label={`From end cut${endWhere(from, to, f.from)}`} cut={f.cutStart as Raw | undefined} planes={planeChoices(view)} update={update} />
-      <EndCutField end="cutEnd" label={`To end cut${endWhere(to, from, f.to)}`} cut={f.cutEnd as Raw | undefined} planes={planeChoices(view)} update={update} />
+      <EndCutField end="cutStart" label={`From end cut${endWhere(from, to, f.from)}`} cut={f.cutStart as Raw | undefined} planes={planeChoices(view)} update={cutUpdate} />
+      <EndCutField end="cutEnd" label={`To end cut${endWhere(to, from, f.to)}`} cut={f.cutEnd as Raw | undefined} planes={planeChoices(view)} update={cutUpdate} />
       <Field label="Rotation" unit="°" hint="About the member's line">
         <NumberInput value={(f.rotation as NumberValue) ?? 0} onCommit={(v) => update({ rotation: v === 0 ? null : v })} testId="prop-rotation" />
       </Field>

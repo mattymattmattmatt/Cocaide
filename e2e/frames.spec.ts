@@ -157,3 +157,25 @@ test("a weld at a joint, an end cap and a gusset: notes in the weld table, plate
   await expect(page.getByTestId("prop-feature-error")).toHaveText("the start of rail_front is cut by corner_a; an end cap goes on a square end");
   expect(problems).toEqual([]);
 });
+
+test("a plane made after a member, picked for its end cut, moves up above it; the member is built on to it", async ({ page }) => {
+  const table = JSON.parse(readFileSync(new URL("../examples/table-frame.cocaide.json", import.meta.url), "utf8"));
+  const doc = {
+    version: 1, units: "mm", name: "rail", profiles: table.profiles, nodes: { A: [0, 0, 0], B: [1000, 0, 0] },
+    features: [
+      { id: "rail", op: "member", profile: "SHS", size: "SHS 40x40x3", from: "A", to: "B" },
+      { id: "past", op: "plane", mode: "offset", refs: [{ datum: "Right" }], distance: 1150 },
+    ],
+  };
+  const text = JSON.stringify(doc);
+  await openApp(page);
+  await page.evaluate((text) => localStorage.setItem("cocaide.document.v1", JSON.stringify({ text, savedText: text })), text);
+  await page.goto("/?e2e");
+  await expect(page.getByTestId("status")).toHaveText(/^Rebuilt/, { timeout: 60_000 });
+  await page.getByTestId("feature-rail").locator(".feature-row").click();
+  await expect(page.getByTestId("prop-cutEnd")).toBeVisible();
+  await page.getByTestId("prop-cutEnd").selectOption("past");
+  await expect.poll(async () => ((await savedDocument(page)).features as { id: string }[]).map((f) => f.id)).toEqual(["past", "rail"]);
+  expect(((await savedDocument(page)).features as Record<string, unknown>[])[1].cutEnd).toEqual({ to: { datum: "past" } });
+  await expect(page.getByTestId("prop-member-measured")).toContainText("1150 mm");
+});
