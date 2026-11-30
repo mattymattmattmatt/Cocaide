@@ -77,6 +77,9 @@ export function OllamaSettingsPanel({ value: o, onChange }: Props) {
   }, [o.model, status.state, client]);
 
   const set = (patch: Partial<OllamaSettings>) => onChange({ ...o, ...patch });
+  // The settings as they are now: a pull that finishes later works from these, not from when it started.
+  const latest = useRef(o);
+  latest.current = o;
 
   const startPull = async () => {
     const name = pullName.trim();
@@ -85,11 +88,13 @@ export function OllamaSettingsPanel({ value: o, onChange }: Props) {
     const ctl = new AbortController();
     pullAbort.current = ctl;
     setPull({ status: "starting" });
+    const chosen = o.model;
     try {
       await client().pull(name, (p: OllamaPullProgress) => setPull({ status: p.status, completed: p.completed, total: p.total }), ctl.signal);
-      setPull({ status: "success", done: true });
       await refresh();
-      set({ model: name });
+      // The pulled model becomes the one used, unless another was picked while it pulled.
+      if (latest.current.model === chosen) onChange({ ...latest.current, model: name });
+      setPull({ status: "success", done: true });
     } catch (e) {
       setPull({ status: "failed", error: ctl.signal.aborted ? "cancelled" : (e as Error).message });
     }

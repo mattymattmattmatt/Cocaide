@@ -141,6 +141,8 @@ test("shells a box from its top face (right-click), then drafts two sides about 
   await okFeature(page);
 
   // Right-click the top face: Shell (remove this face), 2 mm walls (a tenth of the cube's 20): 20³ - 16 x 16 x 18.
+  // (The view is still zoomed to the 20 mm sketch: the cube's top runs off it, so Fit first, as a person would.)
+  await page.getByTestId("view-fit").click();
   await viewportRightClick(page, [0, 0, 20]);
   await page.getByTestId("ctx-shell").click();
   await expectVolume(page, shown(8000 - 16 * 16 * 18));

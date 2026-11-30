@@ -2748,3 +2748,13 @@ button.look-button:focus-visible { outline: 2px solid var(--accent); outline-off
 /* A change waiting for its rebuild: the badge and the measured readouts are the last rebuild's. */
 .problem-badge.pending { opacity: 0.55; }
 .app.rebuilding .side .readout { opacity: 0.55; transition: opacity 0.2s; }
+
+/* The tool strip floats over the sketch: its name and prompt let clicks through to the sketch under them (a line's end
+   can be there); only its options and buttons take clicks. */
+.sketch-tool-strip { pointer-events: none; }
+.sketch-tool-strip .strip-option,
+.sketch-tool-strip .strip-actions,
+.sketch-tool-strip button,
+.sketch-tool-strip input,
+.sketch-tool-strip select,
+.sketch-tool-strip label { pointer-events: auto; }

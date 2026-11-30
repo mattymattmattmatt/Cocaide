@@ -79,19 +79,21 @@ async function clickTarget(page: Page, view: string, ref: string, frac = 0.3) {
 /** Zooms the sheet in about a sheet point until it is at least `percent`. */
 async function zoomTo(page: Page, p: V2, percent: number) {
   const sheet = page.getByTestId("sheet");
-  for (let i = 0; i < 30; i++) {
-    const z = Number(await sheet.getAttribute("data-zoom"));
-    if (z >= percent) return;
+  const zoom = async () => Number(await sheet.getAttribute("data-zoom"));
+  /** One wheel notch, waiting until the zoom has changed (the sheet applies wheel steps a moment later). */
+  const notch = async (dy: number) => {
+    const before = await zoom();
     const [x, y] = await screen(page, p);
     await page.mouse.move(x, y);
-    await page.mouse.wheel(0, 200);
-    await page.waitForTimeout(30);
-    const z2 = Number(await sheet.getAttribute("data-zoom"));
-    if (z2 < z) {
-      await page.mouse.wheel(0, -200);
-      await page.mouse.wheel(0, -200);
-      await page.mouse.wheel(0, -200);
-    }
+    await page.mouse.wheel(0, dy);
+    await expect.poll(zoom, { timeout: 2000 }).not.toBe(before).catch(() => {});
+  };
+  let dir = 200; // the wheel that zooms in
+  for (let i = 0; i < 30; i++) {
+    const z = await zoom();
+    if (z >= percent) return;
+    await notch(dir);
+    if ((await zoom()) < z) dir = -dir;
   }
 }
 const sheetTexts = (page: Page) => page.getByTestId("sheet").locator(".sheet-paper text").allTextContents();
