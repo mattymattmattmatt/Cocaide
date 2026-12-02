@@ -111,8 +111,12 @@ export interface ComponentMirror {
   components: string[];
   plane: "Front" | "Top" | "Right";
   offset?: NumberOrExpr;
-  /** "opposite": each copy is its part reflected (a handed part: a left bracket for a right one), not the part turned. */
-  hand?: "opposite";
+  /**
+   * "opposite": each copy is its part reflected (a handed part: a left bracket for a right one), not the part turned.
+   * "together": the same parts, the whole group (each pattern copy's set) turned half a turn as one about an axis in
+   * the plane, so parts fitted to each other stay fitted (a cleat and its bolts, still in its holes).
+   */
+  hand?: "opposite" | "together";
 }
 
 export interface ExplodeStep {

@@ -232,14 +232,14 @@ export function validateAssembly(raw: unknown, c: Checker, params: Record<string
         const at = `assembly.mirrors[${i}]`;
         if (!isObject(x)) return c.fail(at, `must be a mirror { "id", "components", "plane", "offset"? } (got ${describe(x)})`);
         c.keys(x, at, ["id", "components", "plane", "offset", "hand"]);
-        if (x.hand !== undefined && x.hand !== "opposite") return c.fail(`${at}.hand`, `must be "opposite" (got ${describe(x.hand)}); leave it out for the part turned`);
+        if (x.hand !== undefined && x.hand !== "opposite" && x.hand !== "together") return c.fail(`${at}.hand`, `must be "opposite" or "together" (got ${describe(x.hand)}); leave it out for each part turned about its middle`);
         if (typeof x.id !== "string" || !x.id) return c.fail(`${at}.id`, `must be a name (got ${describe(x.id)})`);
         if (mirrors.some((q) => q.id === x.id) || patterns.some((q) => q.id === x.id) || components.some((k) => k.id === x.id)) return c.fail(`${at}.id`, `"${x.id}" is taken`);
         if (!Array.isArray(x.components) || !x.components.length || !x.components.every((id) => typeof id === "string" && components.some((k) => k.id === id)))
           return c.fail(`${at}.components`, `must be components of the assembly (got ${describe(x.components)})`);
         if (x.plane !== "Front" && x.plane !== "Top" && x.plane !== "Right") return c.fail(`${at}.plane`, `must be "Front", "Top" or "Right" (got ${describe(x.plane)})`);
         if (x.offset !== undefined && !numberOrExpr(x.offset)) return c.fail(`${at}.offset`, `must be a number or an =expression (got ${describe(x.offset)})`);
-        mirrors.push({ id: x.id, components: x.components as string[], plane: x.plane, ...(x.offset !== undefined && x.offset !== 0 ? { offset: x.offset as NumberOrExpr } : {}), ...(x.hand === "opposite" ? { hand: "opposite" as const } : {}) });
+        mirrors.push({ id: x.id, components: x.components as string[], plane: x.plane, ...(x.offset !== undefined && x.offset !== 0 ? { offset: x.offset as NumberOrExpr } : {}), ...(x.hand === "opposite" || x.hand === "together" ? { hand: x.hand } : {}) });
       });
   }
   return { ...(Object.keys(parts).length ? { parts } : {}), components, ...(mates.length ? { mates } : {}), ...(explode.length ? { explode } : {}), ...(patterns.length ? { patterns } : {}), ...(mirrors.length ? { mirrors } : {}) };

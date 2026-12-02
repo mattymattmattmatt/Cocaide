@@ -221,3 +221,46 @@ describe("fasteners", () => {
     expect(allErrors(validateDocument(part("yes"))).join(" ")).toMatch(/properties\.fastener: must be true or false/);
   });
 });
+
+describe("mirrors that turn the group as one", () => {
+  it("keeps each bolt where it was on its cleat, pattern copies too, and validates the mode", async () => {
+    const { placementOf, pointTo } = await import("../src/assembly/transform");
+    const plate = { version: 1, units: "mm", name: "p", features: [] };
+    const asm = {
+      parts: { cleat: plate, bolt: plate },
+      components: [
+        { id: "cleat-3", part: "cleat", at: [0, -60, 400], rotation: [-90, 0, 90] },
+        { id: "bolt-1", part: "bolt", at: [-30, 0, 410], rotation: [180, 0, 0] },
+      ],
+      patterns: [{ id: "row", components: ["cleat-3", "bolt-1"], direction: [0, 1, 0], spacing: 6000, count: 3 }],
+      mirrors: [{ id: "m", components: ["cleat-3", "bolt-1"], plane: "Right", offset: 12000, hand: "together" }],
+    };
+    const ck = new Checker("document");
+    const v = validateAssembly(asm, ck, {})!;
+    expect(ck.errors).toEqual([]);
+    expect(v.mirrors![0].hand).toBe("together");
+    const full = expandPatterns(v, {}, (p) => (p === "cleat" ? [60, -5, 75] : [0, 0, 20])).assembly;
+    const at = (id: string) => full.components.find((k) => k.id === id)!;
+    // A point of the bolt seen from its cleat, before and after.
+    const rel = (c: string, b: string) => {
+      const pc = placementOf(at(c)), pb = placementOf(at(b));
+      const w = pointTo(pb, [1, 2, 3]).map((x, i) => x - pc.t[i]);
+      return [0, 1, 2].map((j) => pc.R[0][j] * w[0] + pc.R[1][j] * w[1] + pc.R[2][j] * w[2]);
+    };
+    const mirrored = full.components.filter((k) => k.copyOf?.pattern === "m");
+    expect(mirrored).toHaveLength(6);
+    for (const [c, b] of [["cleat-3", "bolt-1"], ["cleat-3-p2", "bolt-1-p2"], ["cleat-3-p3", "bolt-1-p3"]]) {
+      const cm = at(`${c}-m`), bm = at(`${b}-m`);
+      rel(cm.id, bm.id).forEach((x, i) => expect(x).toBeCloseTo(rel(c, b)[i], 6));
+      // The cleat's middle lands on its mirror image's: x about 12000, same y and z.
+      const mid = pointTo(placementOf(at(c)), [60, -5, 75]), mm = pointTo(placementOf(cm), [60, -5, 75]);
+      expect(mm[0]).toBeCloseTo(24000 - mid[0], 6);
+      expect(mm[1]).toBeCloseTo(mid[1], 6);
+      expect(mm[2]).toBeCloseTo(mid[2], 6);
+    }
+    expect(new Checker("document").errors).toEqual([]);
+    const bad = new Checker("document");
+    validateAssembly({ ...asm, mirrors: [{ ...asm.mirrors[0], hand: "sideways" }] }, bad, {});
+    expect(bad.errors.join(" ")).toMatch(/must be "opposite" or "together"/);
+  });
+});

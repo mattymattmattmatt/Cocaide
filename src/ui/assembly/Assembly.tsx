@@ -1018,10 +1018,13 @@ function PatternsOf({ a, id }: { a: AssemblyWorkspace; id: string }) {
               </select>
             </Field>
             <Field label="Offset" unit="mm">{input(m.id, "offset", m.offset ?? 0, (t) => a.editMirror(m.id, { offset: val(t) }, `${m.id}: offset`))}</Field>
-            <label className="check" title="Each copy is its part reflected (a left-hand bracket for a right-hand one): exact for any part, listed as its own line in the parts list. Off: the same part turned, exact for a part symmetric about its middle">
-              <input type="checkbox" checked={m.hand === "opposite"} onChange={(e) => a.editMirror(m.id, { hand: e.target.checked ? "opposite" : undefined }, `${m.id}: ${e.target.checked ? "opposite hand" : "same part"}`)} data-testid={`asm-mirror-${m.id}-opposite`} />
-              Opposite hand (reflected part)
-            </label>
+            <Field label="Copies" hint="Each turned: the same part, turned about its own middle (exact for a part symmetric about it). Group turned: the same parts, the whole set turned as one, so parts fitted to each other stay fitted (a cleat and its bolts). Opposite hand: each part reflected, its own line in the parts list">
+              <select value={m.hand ?? ""} onChange={(e) => { const v = e.target.value as "" | "opposite" | "together"; a.editMirror(m.id, { hand: v || undefined }, `${m.id}: ${v === "opposite" ? "opposite hand" : v === "together" ? "group turned" : "each turned"}`); }} data-testid={`asm-mirror-${m.id}-hand`}>
+                <option value="">Each part turned</option>
+                <option value="together">Group turned as one</option>
+                <option value="opposite">Opposite hand (reflected)</option>
+              </select>
+            </Field>
           </fieldset>
         ))}
       <button type="button" onClick={() => a.addMirror([id])} data-testid="asm-mirror-add" title="Its mirror image about a plane of the assembly (the other wall, the other slope): the same part, placed as its mirror; copies of its patterns too">

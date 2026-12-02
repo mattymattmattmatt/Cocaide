@@ -109,6 +109,10 @@ export function expandPatterns(asm: Assembly, params: Record<string, number>, ce
       problems[m.id] = pl;
       continue;
     }
+    if (m.hand === "together") {
+      copies.push(...turnedTogether(all, m, pl.q, pl.n, centreOf));
+      continue;
+    }
     for (const k of all) {
       const original = k.copyOf?.component ?? k.id;
       if (!m.components.includes(original)) continue;
@@ -121,6 +125,41 @@ export function expandPatterns(asm: Assembly, params: Record<string, number>, ce
     }
   }
   return { assembly: { ...expanded.assembly, components: [...all, ...copies] }, problems };
+}
+
+/**
+ * A mirror's copies as one rigid group per pattern copy: half a turn about the line in the plane (as near upright as
+ * the plane allows) under the group's first component's middle. Each component lands where its mirror image's middle
+ * is and they keep their places on each other: the same parts, a cleat's bolts still in its holes.
+ */
+function turnedTogether(all: AssemblyComponent[], m: ComponentMirror, q: Vec3, n: Vec3, centreOf?: (part: string) => Vec3 | undefined): AssemblyComponent[] {
+  const groups = new Map<string, AssemblyComponent[]>();
+  for (const k of all) {
+    const original = k.copyOf?.component ?? k.id;
+    if (!m.components.includes(original)) continue;
+    const key = `${k.copyOf?.pattern ?? ""}${k.id.slice(original.length)}`;
+    groups.set(key, [...(groups.get(key) ?? []), k]);
+  }
+  // The turning axis: the world axis in the plane, upright first.
+  const u: Vec3 = Math.abs(n[2]) < 0.5 ? [0, 0, 1] : [0, 1, 0];
+  const R: Mat3 = [0, 1, 2].map((i) => [0, 1, 2].map((j) => 2 * u[i] * u[j] - (i === j ? 1 : 0))) as Mat3;
+  const out: AssemblyComponent[] = [];
+  for (const members of groups.values()) {
+    const lead = [...members].sort((a, b) => m.components.indexOf(a.copyOf?.component ?? a.id) - m.components.indexOf(b.copyOf?.component ?? b.id))[0];
+    const P = placementOf(lead);
+    const c = apply(P.R, centreOf?.(lead.part) ?? [0, 0, 0]).map((v, i) => v + P.t[i]) as Vec3;
+    const d = (c[0] - q[0]) * n[0] + (c[1] - q[1]) * n[1] + (c[2] - q[2]) * n[2];
+    const a = c.map((v, i) => v - d * n[i]) as Vec3;
+    for (const k of members) {
+      const Pk = placementOf(k);
+      const t = apply(R, Pk.t.map((v, i) => v - a[i]) as Vec3).map((v, i) => v + a[i]) as Vec3;
+      const { fixed: _f, reflect: _r, ...rest } = k;
+      void _f;
+      void _r;
+      out.push({ ...rest, id: mirrorId(k.id), ...written({ R: mul(R, Pk.R), t }), copyOf: { component: k.copyOf?.component ?? k.id, pattern: m.id } });
+    }
+  }
+  return out;
 }
 
 function expandRows(asm: Assembly, params: Record<string, number>): { assembly: Assembly; problems: Record<string, string> } {
