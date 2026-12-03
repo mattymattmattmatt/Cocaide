@@ -94,6 +94,13 @@ const ASSEMBLY_SPECS: ToolSpec[] = [
     readOnly: false,
   },
   {
+    name: "boltHoles",
+    description:
+      'Put a bolt, washer and nut through each free hole of a component: { "id", "head"?: "near" | "far", "size"?: 12 }. Each hole is followed through the holes it lines up with (and the material along its axis) for the grip; the bolt is the size the hole clears (M5–M24, 0.4–3 mm under it) unless "size" says, the shortest stock length for grip + washer + nut + two threads; head on this component\'s side ("near") or the far side. Bolts join the component\'s patterns and mirrors. Holes with something in them already are left out; material without a hole on the axis is reported (drill it).',
+    input: { id: z.string(), head: z.enum(["near", "far"]).optional(), size: z.number().optional() },
+    readOnly: false,
+  },
+  {
     name: "explodeAssembly",
     description: 'The exploded view\'s steps: worked out from the mates ({} or { "scale": 1.5 } — each part off the one it is mated to, out of its hole along the axis, off its face along the normal), given ({ "steps": [{ "components": ["bolt-1"], "move": [0, 0, 60] }] }), or { "collapse": true }. A drawing view { "look": "iso", "source": "assembly", "exploded": true } draws it, with explode lines.',
     input: { scale: z.number().optional(), steps: z.array(obj).optional(), collapse: z.boolean().optional() },

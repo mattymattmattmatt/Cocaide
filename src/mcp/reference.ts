@@ -445,6 +445,11 @@ Assembling, step by step:
    still turn about its axis — fine — but a plate that can still slide needs another mate), and overlaps.
 5. A bolt or pin in one hole: copyToHoles { "id" } copies it into every other free hole of that size on that part,
    each with the same mates (a bolt circle filled in one go).
+   boltHoles { "id", "head"?: "near" | "far", "size"? } puts a bolt, washer and nut through each free hole of a
+   component, with no bolt modelled first: each hole is followed through the holes it lines up with (and the material
+   along its axis) for the grip. The bolt is the size the hole clears (Ø22 → M20) and the shortest stock length; the
+   head goes on that component's side unless "far". The bolts join its patterns and mirrors. The reply lists each bolt
+   (size, grip, what it passes through) and warns of material with no hole on an axis (drill it).
 6. explodeAssembly {} works out the exploded view from the mates (or give "steps"); exportAssemblySTEP when it is right.
 
 Drawing the assembly: a model view with "source": "assembly" draws the assembly (each component a body named by its

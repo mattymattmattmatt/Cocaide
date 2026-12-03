@@ -20,6 +20,8 @@ export type KernelRequest =
   | { id: number; type: "partView"; doc: unknown }
   /** An assembly as a STEP file: each component's part, rebuilt, placed (R·x + t) and named; or the interference between them. */
   | { id: number; type: "assembly"; parts: Record<string, unknown>; components: { id: string; part: string; R: number[][]; t: number[] }[]; want: "step" | "interference"; name: string }
+  /** Where lines run through the placed components' material (a bolt's axis through the stack it clamps). */
+  | { id: number; type: "materialAlong"; parts: Record<string, unknown>; components: { id: string; part: string; R: number[][]; t: number[] }[]; lines: { at: number[]; dir: number[]; length: number }[] }
   /** A KernelPort call (src/ask/kernel.ts), for the right-click ask. */
   | { id: number; type: "port"; method: KernelMethod; args: unknown[] }
   /** Measure or Mass Properties on the rebuild of `doc` (the one on screen: the worker keeps it). */
@@ -88,6 +90,8 @@ export type KernelResponse =
   | { id: number; type: "partView"; view: RebuildView }
   | { id: number; type: "assembly"; ok: true; text?: string; interference?: { components: [string, string]; volume: number }[] }
   | { id: number; type: "assembly"; ok: false; error: string }
+  | { id: number; type: "materialAlong"; ok: true; along: { component: string; from: number; to: number }[][] }
+  | { id: number; type: "materialAlong"; ok: false; error: string }
   | { id: number; type: "step"; ok: true; name: string; text: string }
   | { id: number; type: "step"; ok: false; errors: string[] }
   | { id: number; type: "port"; result: unknown }

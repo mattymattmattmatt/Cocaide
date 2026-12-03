@@ -748,3 +748,37 @@ test("Mirror this component: its mirror image about the Right plane, listed unde
   await page.getByTestId("asm-mirror-delete-mirror_1").click();
   await expect(page.getByTestId("asm-bom")).toContainText(/bracket\s*2/);
 });
+
+test("Bolt its holes: two plates stacked, a bolt through both from the picked one, sized to the hole, its part a fastener", async ({ page }) => {
+  await page.getByTestId("mode-assembly").click();
+  for (let i = 0; i < 2; i++) {
+    await page.getByTestId("asm-insert").click();
+    await page.getByTestId("asm-insert-self").click();
+  }
+  const ids = ((await savedDocument(page)).assembly as Asm).components.map((k) => k.id);
+  // The second plate on top of the first (the bracket is 6 thick): their Ø6.6 holes in line.
+  await page.getByTestId(`asm-component-${ids[1]}`).locator(".asm-row").first().click();
+  for (const [ax, v] of [["x", "0"], ["y", "0"], ["z", "6"]]) {
+    await page.getByTestId(`asm-prop-at-${ax}`).fill(v);
+    await page.getByTestId(`asm-prop-at-${ax}`).press("Enter");
+  }
+  await expect.poll(async () => ((await assembly(page))!.components[1].at ?? []).join(",")).toBe("0,0,6");
+  await expect(page.getByTestId("asm-bolt-holes")).toBeVisible();
+  await page.getByTestId("asm-bolt-go").click();
+  // One M6 through both (grip 12): 12 + 1.6 + 5.2 + 2 = 20.8, so M6 x 25, head on the top plate's top face.
+  await expect.poll(async () => (await assembly(page))!.components.length).toBe(3);
+  const asm = (await savedDocument(page)).assembly as Asm & { parts: Record<string, { properties: Record<string, unknown> }> };
+  const bolt = asm.components[2];
+  expect(bolt.part).toBe("bolt-M6x25-g12");
+  expect(bolt.fixed).toBe(true);
+  expect(bolt.at![2]).toBeCloseTo(12, 3);
+  expect(asm.parts[bolt.part].properties).toMatchObject({ fastener: true, partNumber: "M6x25" });
+  await expect(page.getByTestId("asm-bom")).toContainText("M6 x 25 bolt");
+  // A bolt isn't bolted; asked again, the plate's hole is taken.
+  await page.getByTestId(`asm-component-${bolt.id}`).locator(".asm-row").first().click();
+  await expect(page.getByTestId("asm-bolt-holes")).toHaveCount(0);
+  await page.getByTestId(`asm-component-${ids[0]}`).locator(".asm-row").first().click();
+  await page.getByTestId("asm-bolt-go").click();
+  await expect(page.getByText(/is in it already/)).toBeVisible();
+  expect((await assembly(page))!.components).toHaveLength(3);
+});

@@ -95,6 +95,13 @@ export class KernelClient {
     return r.ok ? { ok: true, ...(r.text !== undefined ? { text: r.text } : {}), ...(r.interference ? { interference: r.interference } : {}) } : { ok: false, error: r.error };
   }
 
+  /** Where each line runs through the components' material, by component, as distances along it. */
+  async materialAlong(parts: Record<string, unknown>, components: { id: string; part: string; R: number[][]; t: number[] }[], lines: { at: number[]; dir: number[]; length: number }[]): Promise<{ ok: true; along: { component: string; from: number; to: number }[][] } | { ok: false; error: string }> {
+    const r = await this.request({ type: "materialAlong", parts, components, lines });
+    if (r.type !== "materialAlong") throw new Error("unexpected kernel reply");
+    return r.ok ? { ok: true, along: r.along } : { ok: false, error: r.error };
+  }
+
   async exportStep(doc: unknown, options?: StepExportOptions): Promise<{ ok: true; name: string; text: string } | { ok: false; errors: string[] }> {
     const r = await this.request({ type: "exportStep", doc, ...(options ? { options } : {}) });
     if (r.type !== "step") throw new Error("unexpected kernel reply");

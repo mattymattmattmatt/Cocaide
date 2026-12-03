@@ -9,6 +9,7 @@ import { areaOf, boundingBoxOf, volumeOf } from "./measure";
 import { scoped, type OC, type Scope } from "./oc";
 import { roundTo } from "../geom/vec";
 import { compoundOf } from "./ops";
+import { materialAlong } from "./hole";
 import { rebuild, type RebuildResult } from "./rebuild";
 import { exportSTEP } from "./step";
 import { componentLook, partLooks, type ItemLook } from "./stepColours";
@@ -136,3 +137,39 @@ export function assemblyInterference(oc: OC, s: Scope, parts: Record<string, unk
 }
 
 const TOL = 1e-6;
+
+/**
+ * Where each line runs through material, by component: `lines` from `at` along `dir` (unit) for `length` mm, and for
+ * each the stretches inside each component's solids, as distances along it. Components named in `skip` (fasteners)
+ * are left out; only solids whose boxes meet a line are cut (the caller leaves out components far from every line).
+ */
+export function assemblyMaterialAlong(
+  oc: OC,
+  s: Scope,
+  parts: Record<string, unknown>,
+  components: PlacedComponent[],
+  lines: { at: number[]; dir: number[]; length: number }[],
+  skip: string[] = [],
+): { component: string; from: number; to: number }[][] {
+  const out: { component: string; from: number; to: number }[][] = lines.map(() => []);
+  const near = (min: number[], max: number[], a: number[], b: number[]) => [0, 1, 2].every((k) => Math.min(a[k], b[k]) <= max[k] + 1e-6 && Math.max(a[k], b[k]) >= min[k] - 1e-6);
+  return withAssemblyShapes(oc, s, parts, components.filter((k) => !skip.includes(k.id)), (shapes) => {
+    for (const x of shapes) {
+      const ex = s.track(new oc.TopExp_Explorer(x.shape, oc.TopAbs_ShapeEnum.TopAbs_SOLID, oc.TopAbs_ShapeEnum.TopAbs_SHAPE));
+      for (; ex.More(); ex.Next()) {
+        const solid = s.track(ex.Current());
+        const box = boundingBoxOf(oc, s, solid);
+        if (!box) continue;
+        lines.forEach((L, i) => {
+          const end = [0, 1, 2].map((k) => L.at[k] + L.dir[k] * L.length);
+          if (!near(box.min, box.max, L.at, end)) return;
+          scoped((t) => {
+            for (const [from, to] of materialAlong(oc, t, solid, L.at as [number, number, number], L.dir as [number, number, number], L.length)) out[i].push({ component: x.name, from: roundTo(from, 6), to: roundTo(to, 6) });
+          });
+        });
+      }
+    }
+    for (const o of out) o.sort((a, b) => a.from - b.from);
+    return out;
+  });
+}

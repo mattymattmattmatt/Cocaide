@@ -630,6 +630,7 @@ function AssemblyProps({ a, onEditPart }: { a: AssemblyWorkspace; onEditPart?: (
             </button>
           </div>
         )}
+        {a.canBolt(k.id) && <BoltHoles a={a} id={k.id} />}
       </section>,
     );
   }
@@ -900,6 +901,42 @@ function AssemblyProps({ a, onEditPart }: { a: AssemblyWorkspace; onEditPart?: (
 }
 
 /** A component's colour: its own over its part's, picked from the appearance picker. */
+/** Bolts through a component's free holes: head side and size (auto: the bolt each hole clears). */
+function BoltHoles({ a, id }: { a: AssemblyWorkspace; id: string }) {
+  const [head, setHead] = useState<"near" | "far">("near");
+  const [size, setSize] = useState(0);
+  return (
+    <div className="asm-bolt-holes" data-testid="asm-bolt-holes">
+      <Field label="Bolt heads">
+        <select value={head} onChange={(e) => setHead(e.target.value as "near" | "far")} data-testid="asm-bolt-head">
+          <option value="near">On this side</option>
+          <option value="far">On the far side</option>
+        </select>
+      </Field>
+      <Field label="Bolt size">
+        <select value={size} onChange={(e) => setSize(Number(e.target.value))} data-testid="asm-bolt-size">
+          <option value={0}>To suit each hole</option>
+          {[5, 6, 8, 10, 12, 16, 20, 24].map((d) => (
+            <option key={d} value={d}>
+              M{d}
+            </option>
+          ))}
+        </select>
+      </Field>
+      <button
+        type="button"
+        onClick={() => void a.boltComponentHoles(id, { head, ...(size ? { size } : {}) })}
+        disabled={!!a.busy || !a.partsReady}
+        data-testid="asm-bolt-go"
+        title="Put a bolt, washer and nut through each free hole of this component: the grip from the holes it lines up with and the material along each axis, the bolt the hole clears, a stock length. Its patterns and mirrors get them too."
+      >
+        <Icon name="holeSimple" size={14} />
+        Bolt its holes
+      </button>
+    </div>
+  );
+}
+
 function ComponentLook({ a, id }: { a: AssemblyWorkspace; id: string }) {
   const [at, setAt] = useState<{ x: number; y: number } | null>(null);
   const info = a.componentLook(id);

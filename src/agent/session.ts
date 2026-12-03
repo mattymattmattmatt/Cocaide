@@ -17,7 +17,7 @@ import { runAssemblyTool, ASSEMBLY_TOOLS, type AssemblyEnv } from "../assembly/t
 import type { PartTopology } from "../assembly/resolve";
 import { partDocuments } from "../assembly/model";
 import { placementOf } from "../assembly/transform";
-import { assemblyInterference, assemblySTEP } from "../kernel/assembly";
+import { assemblyInterference, assemblyMaterialAlong, assemblySTEP } from "../kernel/assembly";
 import { describeEdges, describeFaces } from "../kernel/topology";
 import { scoped } from "../kernel/oc";
 import { stepPart } from "../ui/files/plan";
@@ -167,6 +167,7 @@ export const EDIT_TOOLS = [
   "editMate",
   "deleteMate",
   "copyToHoles",
+  "boltHoles",
   "explodeAssembly",
   "drawPart",
 ] as const;
@@ -395,6 +396,13 @@ export class AgentSession {
       topology: async (part) => this.topologyOf(part),
       examples: exampleParts(),
       readPart: async (path) => this.readPartFile(path),
+      materialAlong: async (parts, components, lines) => {
+        try {
+          return scoped((s) => assemblyMaterialAlong(this.oc, s, parts, components, lines));
+        } catch (e) {
+          return (e as Error).message;
+        }
+      },
       interference: async (parts, components) => {
         try {
           return scoped((s) => assemblyInterference(this.oc, s, parts, components));

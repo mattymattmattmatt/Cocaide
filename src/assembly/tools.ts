@@ -13,6 +13,7 @@ import { geometryKey } from "../doc/drawing";
 import type { Assembly, AssemblyComponent, ExplodeStep, Mate, MateRef, Vec3 } from "../doc/types";
 import { MATE_TYPES } from "../doc/types";
 import { Checker } from "../doc/validate";
+import { boltHoles } from "./bolts";
 import { copiesThatHold, linedHoles, mateFeatures, occupiedHoles, sortClashes, suggestMates, type Clash } from "./features";
 import { componentStates, floatingGroups, motionWords, partBox, partDocument, partDocuments, partName, partSize, placed, solveAssembly, type AssemblySolve } from "./model";
 import { mateGeometry, type PartTopology } from "./resolve";
@@ -42,12 +43,14 @@ export interface AssemblyEnv {
   readPart?(path: string): Promise<Raw | string>;
   /** Pairs of components that share volume; left out where the host can't check. */
   interference?(parts: Record<string, Raw>, components: { id: string; part: string; R: number[][]; t: number[] }[]): Promise<{ components: [string, string]; volume: number }[] | string>;
+  /** Where lines run through the placed components' material; left out where the host can't build them (bolts then go by the holes alone). */
+  materialAlong?(parts: Record<string, Raw>, components: { id: string; part: string; R: number[][]; t: number[] }[], lines: { at: number[]; dir: number[]; length: number }[]): Promise<{ component: string; from: number; to: number }[][] | string>;
 }
 
 export type AssemblyOutcome = { ok: true; result: Raw; command?: Command } | { ok: false; error: string };
 
 export const ASSEMBLY_READ_TOOLS = ["assembly", "mateFeatures", "suggestMates", "checkAssembly"] as const;
-export const ASSEMBLY_WRITE_TOOLS = ["insertComponent", "setComponent", "deleteComponent", "addMate", "editMate", "deleteMate", "copyToHoles", "explodeAssembly"] as const;
+export const ASSEMBLY_WRITE_TOOLS = ["insertComponent", "setComponent", "deleteComponent", "addMate", "editMate", "deleteMate", "copyToHoles", "boltHoles", "explodeAssembly"] as const;
 export const ASSEMBLY_TOOLS = new Set<string>([...ASSEMBLY_READ_TOOLS, ...ASSEMBLY_WRITE_TOOLS]);
 
 const r3 = (x: number) => Math.round(x * 1000) / 1000 + 0;
@@ -313,6 +316,27 @@ export async function runAssemblyTool(name: string, input: unknown, env: Assembl
       const plan = copiesThatHold(base, k.id, partOf, views);
       if (typeof plan === "string") return fail(plan);
       return commit(env, plan.next, `Copy ${k.id} to ${plan.copies.length} hole${plan.copies.length === 1 ? "" : "s"}`, { extra: { copies: plan.copies, ...(plan.skipped ? { skipped: `${plan.skipped} hole(s) where the copy's mates didn't hold` } : {}) } });
+    }
+
+    case "boltHoles": {
+      const id = typeof a.id === "string" ? a.id : "";
+      const { views } = await topologies(env, base);
+      const head = a.head === "far" ? "far" : "near";
+      const size = typeof a.size === "number" ? a.size : undefined;
+      const parts = partDocuments(env.doc as Raw, base);
+      const along = env.materialAlong;
+      const plan = await boltHoles(env.doc as Raw, base, id, (p) => views.get(p), { head, ...(size ? { size } : {}) }, along ? (cs, lines) => along(parts, cs.map((k) => ({ id: k.id, part: k.part, ...placementOf(k) })), lines) : undefined);
+      if (typeof plan === "string") return fail(plan);
+      const lead = plan.added[0].through[0];
+      const undrilled = [...new Set(plan.added.flatMap((x) => x.noHole ?? []))];
+      return commit(env, plan.next, `Bolt ${lead}'s holes`, {
+        extra: {
+          bolts: plan.added,
+          ...(plan.skipped.length ? { skipped: plan.skipped } : {}),
+          ...(undrilled.length ? { warning: `the bolts pass through ${undrilled.join(", ")} where there is no hole: drill to match` } : {}),
+          ...(along ? {} : { note: "grip from the holes alone (this host can't follow the axes through material without a hole)" }),
+        },
+      });
     }
 
     case "explodeAssembly": {

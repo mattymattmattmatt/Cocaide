@@ -21,6 +21,7 @@ import { edgeSelectorFor, faceSelectorFor } from "../../kernel/synthesize";
 import type { KernelClient } from "../../worker/client";
 import type { RebuildView } from "../../worker/protocol";
 import { componentStates, facesAlign, floatingGroups, motionWords, partBox, partSize, partDocument, partDocuments, partName, placed, solveAssembly, type AssemblySolve } from "../../assembly/model";
+import { boltHoles, type BoltPlan } from "../../assembly/bolts";
 import { copiesThatHold, linedHoles, occupiedHoles, sortClashes, suggestMates, type Clash, type MateSuggestion } from "../../assembly/features";
 import { stepPart } from "../files/plan";
 import { mateFlips, startingWay } from "../../assembly/flip";
@@ -1038,6 +1039,48 @@ export function useAssembly(o: AssemblyOptions) {
     else o.notice(`${item.id} copied into ${holeCopyPlan.copies.length} more hole${holeCopyPlan.copies.length === 1 ? "" : "s"}: ${holeCopyPlan.copies.join(", ")}${holeCopyPlan.skipped ? ` (${holeCopyPlan.skipped} left out: their mates wouldn't hold)` : ""}.`, "info");
   };
 
+  /** Whether a component's part has holes and isn't a fastener: what the Bolt holes button needs. */
+  const canBolt = (id: string) => {
+    const k = (full ?? asm)?.components.find((x) => x.id === id);
+    const part = k && (asm?.components.find((x) => x.id === (k.copyOf?.component ?? k.id))?.part ?? k.part);
+    if (!part || !doc) return false;
+    const pd = partDocument(doc as Record<string, unknown>, part) ?? (asm?.parts?.[part] as Record<string, unknown> | undefined);
+    if ((pd?.properties as Record<string, unknown> | undefined)?.fastener === true) return false;
+    return !!views.get(part)?.faces.some((f) => f.cylinder?.concave);
+  };
+  /**
+   * A bolt in each free hole of a component: each hole followed through the holes it lines up with and the material
+   * along its axis, for the grip; a bolt that clears it, long enough, head on this side (or the far side).
+   */
+  const boltComponentHoles = async (id: string, opts: { head?: "near" | "far"; size?: number } = {}): Promise<BoltPlan | null> => {
+    if (!asm || !doc) return null;
+    setBusy("Following the holes through the parts…");
+    try {
+      const plan = await boltHoles(doc as Record<string, unknown>, asm, id, (part) => views.get(part), opts, async (cs, lines) => {
+        const r = await o.kernel.materialAlong(docs, cs.map((k) => ({ id: k.id, part: k.part, ...placementOf(k) })), lines);
+        return r.ok ? r.along : r.error;
+      });
+      if (typeof plan === "string") {
+        o.notice(`Bolt holes: ${plan}`, "error");
+        return null;
+      }
+      const sizes = new Map<string, number>();
+      for (const a of plan.added) sizes.set(a.size, (sizes.get(a.size) ?? 0) + 1);
+      const lead = plan.added[0].through[0];
+      if (commit(plan.next, `Bolt ${lead}'s holes`)) return null;
+      const undrilled = [...new Set(plan.added.flatMap((a) => a.noHole ?? []))];
+      o.notice(
+        `${plan.added.length} bolt${plan.added.length === 1 ? "" : "s"} through ${lead}: ${[...sizes].map(([s, n]) => `${n} × ${s}`).join(", ")}.` +
+          (undrilled.length ? ` They pass through ${undrilled.join(", ")} where there is no hole: drill ${undrilled.length === 1 ? "it" : "them"} to match.` : "") +
+          (plan.skipped.length ? ` Left out: ${plan.skipped.join("; ")}.` : ""),
+        "info",
+      );
+      return plan;
+    } finally {
+      setBusy(null);
+    }
+  };
+
   /** The components of the faces and edges picked. */
   const selectedComponents = () => [...new Set([...selection.faces.map((i) => scene.faceOwner[i]?.component), ...selection.edges.map((i) => scene.edgeOwner[i]?.component)].filter((x): x is string => !!x))];
 
@@ -1065,6 +1108,8 @@ export function useAssembly(o: AssemblyOptions) {
     selectedComponents,
     holeCopyPlan,
     copyToHoles,
+    canBolt,
+    boltComponentHoles,
     isolated,
     setIsolated,
     clearBodies,

@@ -17,7 +17,7 @@ import {
 import { LocalKernel } from "../ask/kernel";
 import { exportRefusal } from "../doc/photo";
 import { exportPartSTEP } from "../kernel/stepPart";
-import { assemblyInterference, assemblySTEP } from "../kernel/assembly";
+import { assemblyInterference, assemblyMaterialAlong, assemblySTEP } from "../kernel/assembly";
 import { labelBodies } from "../kernel/bodies";
 import { evaluate } from "./evaluate";
 import { rebuild } from "../kernel/rebuild";
@@ -198,6 +198,12 @@ async function handle(kernel: OC, req: KernelRequest) {
         post({ id: req.id, type: "assembly", ok: true, ...out });
       } catch (e) {
         post({ id: req.id, type: "assembly", ok: false, error: e instanceof Error ? e.message : String(e) });
+      }
+    } else if (req.type === "materialAlong") {
+      try {
+        post({ id: req.id, type: "materialAlong", ok: true, along: scoped((s) => assemblyMaterialAlong(kernel, s, req.parts, req.components, req.lines)) });
+      } catch (e) {
+        post({ id: req.id, type: "materialAlong", ok: false, error: e instanceof Error ? e.message : String(e) });
       }
     } else {
       const refused = exportRefusal(req.doc);
