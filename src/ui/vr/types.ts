@@ -1,4 +1,4 @@
-import type { VrMove, VrPin, VrStart } from "../../doc/vr";
+import type { VrMove, VrPin, VrSite, VrStart, VrSun } from "../../doc/vr";
 
 /** What a view needs for the VR walkthrough: its start point, and placing it (Settings > VR > Set the start point). */
 export interface VrViewProps {
@@ -18,6 +18,9 @@ export interface VrViewProps {
   notesHidden?: boolean;
   /** What was added in a visit to VR, when you leave it. */
   onNotes?(pins: VrPin[], moves: VrMove[]): void;
+  /** Where the design stands (for the sun) and the date and time VR starts at. */
+  site?: VrSite | null;
+  sun?: VrSun | null;
   /** A part (the Model tab): VR holds it to inspect (unless a start point says where to stand), and can switch to walking through it. */
   inspect?: boolean;
 }

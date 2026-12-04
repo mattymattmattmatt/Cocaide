@@ -674,3 +674,97 @@ test("the right stick held up or down lifts you like a lift (a quick flick doesn
   await expect.poll(lift).toBe(0);
   await expect.poll(async () => Math.abs((await z()) - 100)).toBeLessThan(25);
 });
+
+test("the sun in VR: the site and a date set at the desk, the sun where it is in the sky there, casting shadows; the menu's Sun page moves it through the day and year", async ({ page }) => {
+  // A pin first: setting the site and sun must keep it (and the start).
+  const doc = (await savedDocument(page)) as Record<string, unknown>;
+  doc.vr = { start: { at: [3000, 3000, 100], heading: 90 }, pins: [{ id: "pin_1", at: [1000, 1000, 100], tag: "note" }] };
+  const text = JSON.stringify(doc);
+  await page.evaluate((text) => localStorage.setItem("cocaide.document.v1", JSON.stringify({ text, savedText: text })), text);
+  await page.reload();
+  await waitForRebuild(page);
+  type Vr = { vr?: { start?: unknown; pins?: unknown[]; site?: Record<string, number>; sun?: Record<string, unknown> } };
+  const saved = async () => ((await savedDocument(page)) as Vr).vr;
+
+  // Settings > VR: Sydney, +Y north, midwinter noon.
+  await page.getByTestId("ask-settings-open").click();
+  await page.getByTestId("settings-tab-vr").click();
+  await page.getByTestId("vr-site-latlon").fill("-33.87, 151.21");
+  await page.getByTestId("vr-site-latlon").press("Enter");
+  await expect.poll(async () => (await saved())?.site).toEqual({ latitude: -33.87, longitude: 151.21, utcOffset: 10, north: 90 });
+  await page.getByTestId("vr-sun-date").fill("2026-06-21");
+  await page.getByTestId("vr-sun-time").fill("12:00");
+  await expect.poll(async () => (await saved())?.sun).toEqual({ month: 6, day: 21, minutes: 720 });
+  const kept = await saved();
+  expect(kept?.pins).toHaveLength(1);
+  expect(kept?.start).toBeTruthy();
+  await page.getByTestId("ask-settings").getByRole("button", { name: "Cancel" }).click();
+
+  type Sun = { when: string; guessed: boolean; azimuth: number; elevation: number; from: number[]; shadows: boolean; shadowMap: boolean; drawnShadow: boolean; casting: number; on: boolean; sky: number; playing: number; lines: string[] };
+  const sun = async () => ((await page.evaluate("window.__cocaideViewport.vrState()")) as { sun: Sun }).sun;
+  const press = (id: string) => page.evaluate(`window.__cocaideViewport.vrPress(${JSON.stringify(id)})`);
+  await page.getByTestId("view-vr").click();
+  await expect.poll(async () => (await vr(page)).active).toBe(true);
+
+  // Midwinter noon in Sydney: the sun low in the north (about 33° up), so the light comes from +Y and above.
+  let s = await sun();
+  expect(s.when).toBe("21 Jun 12:00");
+  expect(s.guessed).toBe(false);
+  expect(Math.abs(s.elevation - 32.7)).toBeLessThan(1);
+  expect(Math.min(s.azimuth, 360 - s.azimuth)).toBeLessThan(5);
+  expect(s.from[1]).toBeGreaterThan(0.8);
+  expect(Math.abs(s.from[0])).toBeLessThan(0.1);
+  expect(Math.abs(s.from[2] - Math.sin((32.7 * Math.PI) / 180))).toBeLessThan(0.03);
+  // Shadows: on, the model casting them, the shadow map drawn.
+  expect(s.shadows).toBe(true);
+  expect(s.shadowMap).toBe(true);
+  expect(s.casting).toBeGreaterThan(0);
+  await expect.poll(async () => (await sun()).drawnShadow).toBe(true);
+
+  // The Sun page: an hour on, then midsummer (December down here): the sun far higher.
+  await press("sun");
+  expect(((await page.evaluate("window.__cocaideViewport.vrState()")) as { page: string }).page).toBe("sun");
+  await press("sun:hour+");
+  expect((await sun()).when).toBe("21 Jun 13:00");
+  await press("sun:summer");
+  s = await sun();
+  expect(s.when).toBe("21 Dec 13:00");
+  expect(s.elevation).toBeGreaterThan(70);
+  expect(s.lines[0]).toMatch(/^21 Dec 13:00 · sun \d+° up in the \w+ · up 04:\d\d, down 19:\d\d$/);
+  expect(s.lines[1]).toMatch(/^Site 33\.9° S 151\.2° E, UTC\+10/);
+  // Sunset: low, warm; at night, no sun and a dark sky.
+  await press("sun:set");
+  s = await sun();
+  expect(s.elevation).toBeGreaterThan(0);
+  expect(s.elevation).toBeLessThan(5);
+  expect(s.azimuth).toBeGreaterThan(220);
+  await press("sun:hour+");
+  await press("sun:hour+");
+  s = await sun();
+  expect(s.on).toBe(false);
+  expect(s.sky).toBe(0x18233a);
+  // A month back, a week on: the date moves, the time stays.
+  await press("sun:month-");
+  await press("sun:week+");
+  expect((await sun()).when).toMatch(/^28 Nov /);
+  // Play the day: the clock runs; stop it.
+  await press("sun:play");
+  const before = (await sun()).when;
+  await expect.poll(async () => (await sun()).when, { timeout: 10_000 }).not.toBe(before);
+  await press("sun:play");
+  expect((await sun()).playing).toBe(0);
+  // Shadows off (lighter for a big model), back on.
+  await press("sun:shadows");
+  s = await sun();
+  expect(s.shadows).toBe(false);
+  expect(s.shadowMap).toBe(false);
+  await press("sun:shadows");
+  expect((await sun()).shadowMap).toBe(true);
+  await press("sun:back");
+
+  // Out again: the desktop draws as it did, without shadows; nothing about the sun was written to the file.
+  await page.evaluate("window.__cocaideViewport.exitVr()");
+  await expect.poll(async () => (await vr(page)).active).toBe(false);
+  expect(((await page.evaluate("window.__cocaideViewport.vrState()")) as { sun: Sun }).sun.shadowMap).toBe(false);
+  expect((await saved())?.sun).toEqual({ month: 6, day: 21, minutes: 720 });
+});

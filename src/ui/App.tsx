@@ -43,7 +43,7 @@ import { AskPopover } from "./ask/AskPopover";
 import { AskSettingsDialog, type SettingsTab } from "./ask/AskSettingsDialog";
 import { useVrPrefs } from "./vr/vrPrefs";
 import type { VrViewProps } from "./vr/types";
-import { acceptMove, vrNotesOf, vrStartOf, withNotes, type VrMove, type VrPin, type VrSettings } from "../doc/vr";
+import { acceptMove, vrNotesOf, vrStartOf, vrSunOf, withNotes, type VrMove, type VrPin, type VrSettings } from "../doc/vr";
 import { VrReview } from "./vr/VrReview";
 import { canAsk, modelFor } from "./ask/settings";
 import type { ProfileFacts } from "../ask/profile";
@@ -925,6 +925,16 @@ export function App() {
   const vrPrefsNow = useVrPrefs();
   const vrStart = useMemo(() => vrStartOf(doc), [doc]);
   const vrNotes = useMemo(() => vrNotesOf(doc), [doc]);
+  const vrSun = useMemo(() => vrSunOf(doc), [doc]);
+  /** The VR settings with some fields changed (null or undefined removes one), the rest (pins, moves) kept. */
+  const patchVr = (patch: { [K in keyof VrSettings]?: VrSettings[K] | null }) => {
+    const next = { ...(vrSettings() ?? {}) } as Record<string, unknown>;
+    for (const [k, v] of Object.entries(patch)) {
+      if (v === undefined || v === null) delete next[k];
+      else next[k] = v;
+    }
+    return d.dispatch({ type: "setVr", vr: Object.keys(next).length ? (next as VrSettings) : null });
+  };
   const [vrNotesHidden, setVrNotesHidden] = useState(false);
   const vrSettings = () => ((doc as Record<string, unknown> | null)?.vr ?? undefined) as VrSettings | undefined;
   const setVrNotes = (pins: VrPin[], moves: VrMove[]) => {
@@ -956,6 +966,8 @@ export function App() {
   const vrProps = (placingHere: boolean, inspect = false): VrViewProps => ({
     inspect,
     start: vrStart,
+    site: vrSun.site,
+    sun: vrSun.sun,
     showStart: vrPrefsNow.showStart,
     placing: vrPlacing && placingHere,
     pins: vrNotes.pins,
@@ -967,7 +979,7 @@ export function App() {
     },
     onPlaced: (start) => {
       setVrPlacing(false);
-      const problem = d.dispatch({ type: "setVr", vr: { start } });
+      const problem = patchVr({ start });
       setNotice(problem ? { kind: "error", text: problem } : { kind: "info", text: `VR start set: you will stand here facing ${Math.round(start.heading)}° when you put the headset on (it is saved in the file).` });
     },
     onCancel: () => setVrPlacing(false),
@@ -4066,7 +4078,13 @@ export function App() {
                 setVrPlacing(true);
               },
               onClear: () => {
-                const problem = d.dispatch({ type: "setVr", vr: null });
+                const problem = patchVr({ start: undefined });
+                if (problem) setNotice({ kind: "error", text: problem });
+              },
+              site: vrSun.site,
+              sun: vrSun.sun,
+              onSun: (patch) => {
+                const problem = patchVr(patch);
                 if (problem) setNotice({ kind: "error", text: problem });
               },
             }}

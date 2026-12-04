@@ -11,7 +11,7 @@ import { loadSpin, saveSpin } from "../sketcher/modify";
 import { MAX_ROTATE_SPEED, MIN_ROTATE_SPEED, resetViewPrefs, setViewPrefs, useViewPrefs } from "../viewport/viewPrefs";
 import { HAS_PROXY, type AskSettings, type Provider } from "./settings";
 import { setVrPrefs, useVrPrefs, vrSupported } from "../vr/vrPrefs";
-import type { VrStart } from "../../doc/vr";
+import type { VrSite, VrStart, VrSun } from "../../doc/vr";
 import { OllamaSettingsPanel } from "./OllamaSettings";
 import { ClaudeCodeSettingsPanel } from "./ClaudeCodeSettings";
 
@@ -30,7 +30,15 @@ interface Props {
   onClose(): void;
   tab?: SettingsTab;
   /** The VR walkthrough's start point in this document, and placing or clearing it. */
-  vr?: { start: VrStart | null; onPlace(): void; onClear(): void };
+  vr?: {
+    start: VrStart | null;
+    onPlace(): void;
+    onClear(): void;
+    /** The site (for the sun in VR) and the date and time VR starts at; null clears one. */
+    site?: VrSite | null;
+    sun?: VrSun | null;
+    onSun?(patch: { site?: VrSite | null; sun?: VrSun | null }): void;
+  };
   /** Live link: follow a part file through the bridge (the settings as typed, not yet saved). */
   onFollow?(path: string, bridge: AskSettings["bridge"]): void;
 }
@@ -217,6 +225,7 @@ function VrTab({ vr }: { vr?: Props["vr"] }) {
           <span className="muted small">Click the floor where you want to stand, then the way to face. It is saved in the file, so whoever opens it in a headset starts there.</span>
         </span>
       </div>
+      {vr?.onSun && <VrSunFields site={vr.site ?? null} sun={vr.sun ?? null} onSun={vr.onSun} />}
       <label className="field">
         <span className="field-label">Show the start</span>
         <span className="check-line">
@@ -269,6 +278,103 @@ function VrTab({ vr }: { vr?: Props["vr"] }) {
           <option value={2600}>2600 mm</option>
         </select>
       </label>
+    </>
+  );
+}
+
+/** "-33.8688, 151.2093" (as a map's "copy the coordinates" gives them) → [latitude, longitude]; null when it isn't that. */
+export function parseLatLon(text: string): [number, number] | null {
+  const m = text.trim().match(/^(-?\d+(?:\.\d+)?)\s*°?\s*([NS])?[\s,;]+(-?\d+(?:\.\d+)?)\s*°?\s*([EW])?$/i);
+  if (!m) return null;
+  const lat = Number(m[1]) * (m[2] && m[2].toUpperCase() === "S" ? -1 : 1);
+  const lon = Number(m[3]) * (m[4] && m[4].toUpperCase() === "W" ? -1 : 1);
+  return Math.abs(lat) <= 90 && Math.abs(lon) <= 180 ? [lat, lon] : null;
+}
+
+const pad = (n: number) => String(n).padStart(2, "0");
+
+/** The site (where the design stands, which way north is) and the sun VR starts with: saved in the file. */
+function VrSunFields({ site, sun, onSun }: { site: VrSite | null; sun: VrSun | null; onSun(patch: { site?: VrSite | null; sun?: VrSun | null }): void }) {
+  const [where, setWhere] = useState(site ? `${site.latitude}, ${site.longitude}` : "");
+  useEffect(() => setWhere(site ? `${site.latitude}, ${site.longitude}` : ""), [site]);
+  const offsetNow = -new Date().getTimezoneOffset() / 60;
+  const base: VrSite = site ?? { latitude: 0, longitude: 0, utcOffset: offsetNow, north: 90 };
+  const setSite = (patch: Partial<VrSite>) => onSun({ site: { ...base, ...patch } });
+  const bad = where.trim() !== "" && !parseLatLon(where);
+  const year = new Date().getFullYear();
+  return (
+    <>
+      <div className="field">
+        <span className="field-label">Site</span>
+        <span className="vr-site">
+          <input
+            type="text"
+            value={where}
+            placeholder="latitude, longitude (e.g. -33.87, 151.21)"
+            onChange={(e) => setWhere(e.target.value)}
+            onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()}
+            onBlur={() => {
+              const ll = parseLatLon(where);
+              if (ll) setSite({ latitude: ll[0], longitude: ll[1], ...(site ? {} : { utcOffset: Math.round((ll[1] / 15) * 2) / 2 }) });
+              else if (!where.trim() && site) onSun({ site: null });
+            }}
+            aria-invalid={bad}
+            data-testid="vr-site-latlon"
+          />
+          {bad && <span className="error small">Type the latitude and longitude, e.g. -33.87, 151.21 (south and west negative)</span>}
+          {site && (
+            <span className="row">
+              <label>
+                UTC{" "}
+                <input type="number" step={0.5} min={-12} max={14} value={site.utcOffset} onChange={(e) => e.target.value !== "" && setSite({ utcOffset: Number(e.target.value) })} data-testid="vr-site-utc" style={{ width: "4.5em" }} />
+              </label>
+              <label>
+                North at{" "}
+                <input type="number" step={1} value={site.north} onChange={(e) => e.target.value !== "" && setSite({ north: Number(e.target.value) })} data-testid="vr-site-north" style={{ width: "4.5em" }} />°
+              </label>
+            </span>
+          )}
+          <span className="muted small">
+            Where the design stands, for the sun in VR: paste the coordinates from a map. UTC is the site&apos;s clock ahead of UTC (add 1 for summer time). North is the way north points in plan, degrees counter-clockwise from +X: 90 if +Y is north, 0 if +X is.
+          </span>
+        </span>
+      </div>
+      <div className="field">
+        <span className="field-label">Sun</span>
+        <span className="vr-sun">
+          <span className="row">
+            <input
+              type="date"
+              value={sun ? `${year}-${pad(sun.month)}-${pad(sun.day)}` : ""}
+              onChange={(e) => {
+                const m = e.target.value.match(/^\d{4}-(\d{2})-(\d{2})$/);
+                if (m) onSun({ sun: { ...(sun ?? { minutes: 720 }), month: Number(m[1]), day: Number(m[2]) } });
+              }}
+              data-testid="vr-sun-date"
+            />
+            <input
+              type="time"
+              value={sun ? `${pad(Math.floor(sun.minutes / 60))}:${pad(sun.minutes % 60)}` : ""}
+              onChange={(e) => {
+                const m = e.target.value.match(/^(\d{2}):(\d{2})/);
+                const now = new Date();
+                if (m) onSun({ sun: { ...(sun ?? { month: now.getMonth() + 1, day: now.getDate() }), minutes: Number(m[1]) * 60 + Number(m[2]) } });
+              }}
+              data-testid="vr-sun-time"
+            />
+            {sun && (
+              <button type="button" className="link" onClick={() => onSun({ sun: null })} data-testid="vr-sun-now">
+                Now instead
+              </button>
+            )}
+          </span>
+          <label className="check-line">
+            <input type="checkbox" checked={sun?.shadows !== false} onChange={(e) => sun && onSun({ sun: { ...sun, ...(e.target.checked ? { shadows: undefined } : { shadows: false }) } })} disabled={!sun} data-testid="vr-sun-shadows" />
+            <span>shadows (turn off for a big model on an older headset)</span>
+          </label>
+          <span className="muted small">The date and time VR starts at; empty: now. In VR the menu&apos;s Sun page changes it: month, week, hour, midsummer, midwinter, sunrise, sunset, play the day, shadows on or off.</span>
+        </span>
+      </div>
     </>
   );
 }

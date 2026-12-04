@@ -46,8 +46,27 @@ export function niceName(body: string): string {
   return body.replace(/_\d+$/, "").replace(/[_-]+/g, " ").trim() || body;
 }
 
+/** Where the design stands on the earth, for the sun: latitude and longitude (degrees), the clock's hours ahead of UTC, and which way north is in plan (degrees counter-clockwise from +X; 90: +Y is north). */
+export interface VrSite {
+  latitude: number;
+  longitude: number;
+  utcOffset: number;
+  north: number;
+}
+
+/** The sun VR starts with: a date and a time on the site's clock (minutes after midnight); without it, now. */
+export interface VrSun {
+  month: number;
+  day: number;
+  minutes: number;
+  /** Shadows cast by the sun (on unless false). */
+  shadows?: boolean;
+}
+
 export interface VrSettings {
   start?: VrStart;
+  site?: VrSite;
+  sun?: VrSun;
   pins?: VrPin[];
   moves?: VrMove[];
 }
@@ -59,8 +78,8 @@ const obj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "o
 /** What is wrong with a document's `vr`, as [path, message] pairs (none when it is right). */
 export function vrProblems(raw: unknown): [string, string][] {
   const out: [string, string][] = [];
-  if (!obj(raw)) return [["vr", "must be an object: { start?, pins?, moves? }"]];
-  for (const k of Object.keys(raw)) if (!["start", "pins", "moves"].includes(k)) out.push(["vr", `unknown field "${k}" (allowed: start, pins, moves)`]);
+  if (!obj(raw)) return [["vr", "must be an object: { start?, site?, sun?, pins?, moves? }"]];
+  for (const k of Object.keys(raw)) if (!["start", "site", "sun", "pins", "moves"].includes(k)) out.push(["vr", `unknown field "${k}" (allowed: start, site, sun, pins, moves)`]);
   const keys = (o: Record<string, unknown>, path: string, allowed: string[]) => {
     for (const k of Object.keys(o)) if (!allowed.includes(k)) out.push([path, `unknown field "${k}" (allowed: ${allowed.join(", ")})`]);
   };
@@ -71,6 +90,29 @@ export function vrProblems(raw: unknown): [string, string][] {
       keys(s, "vr.start", ["at", "heading"]);
       if (!vec(s.at)) out.push(["vr.start.at", "must be a point [x, y, z] (mm): where you stand, on the floor"]);
       if (!num(s.heading)) out.push(["vr.start.heading", "must be degrees counter-clockwise from +X: the way you face"]);
+    }
+  }
+  const within = (v: unknown, lo: number, hi: number) => num(v) && (v as number) >= lo && (v as number) <= hi;
+  if (raw.site !== undefined) {
+    const s = raw.site;
+    if (!obj(s)) out.push(["vr.site", "must be { latitude, longitude, utcOffset, north }"]);
+    else {
+      keys(s, "vr.site", ["latitude", "longitude", "utcOffset", "north"]);
+      if (!within(s.latitude, -90, 90)) out.push(["vr.site.latitude", "must be degrees from -90 to 90 (north positive)"]);
+      if (!within(s.longitude, -180, 180)) out.push(["vr.site.longitude", "must be degrees from -180 to 180 (east positive)"]);
+      if (!within(s.utcOffset, -12, 14)) out.push(["vr.site.utcOffset", "must be the clock's hours ahead of UTC, -12 to 14"]);
+      if (!num(s.north)) out.push(["vr.site.north", "must be degrees counter-clockwise from +X that north points (90: +Y is north)"]);
+    }
+  }
+  if (raw.sun !== undefined) {
+    const s = raw.sun;
+    if (!obj(s)) out.push(["vr.sun", "must be { month, day, minutes, shadows? }"]);
+    else {
+      keys(s, "vr.sun", ["month", "day", "minutes", "shadows"]);
+      if (!within(s.month, 1, 12) || !Number.isInteger(s.month)) out.push(["vr.sun.month", "must be a month, 1 to 12"]);
+      if (!within(s.day, 1, 31) || !Number.isInteger(s.day)) out.push(["vr.sun.day", "must be a day of the month, 1 to 31"]);
+      if (!within(s.minutes, 0, 1439)) out.push(["vr.sun.minutes", "must be minutes after midnight on the site's clock, 0 to 1439"]);
+      if (s.shadows !== undefined && typeof s.shadows !== "boolean") out.push(["vr.sun.shadows", "must be true or false"]);
     }
   }
   const ids = new Set<string>();
@@ -109,6 +151,12 @@ const vrOf = (doc: unknown): VrSettings | null => {
   const vr = obj(doc) ? doc.vr : undefined;
   return vr === undefined || vrProblems(vr).length ? null : (vr as VrSettings);
 };
+
+/** The document's site and starting sun, when set and valid. */
+export function vrSunOf(doc: unknown): { site: VrSite | null; sun: VrSun | null } {
+  const vr = vrOf(doc);
+  return { site: vr?.site ?? null, sun: vr?.sun ?? null };
+}
 
 /** The document's VR start, when it has a valid one. */
 export function vrStartOf(doc: unknown): VrStart | null {

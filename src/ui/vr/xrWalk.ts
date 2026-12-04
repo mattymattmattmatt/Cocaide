@@ -31,7 +31,9 @@
 // and comes back as it was when you leave.
 
 import * as THREE from "three";
-import { niceName, PIN_COLORS, PIN_TAGS, PIN_WORDS, type PinTag, type VrMove, type VrPin, type VrStart } from "../../doc/vr";
+import { niceName, PIN_COLORS, PIN_TAGS, PIN_WORDS, type PinTag, type VrMove, type VrPin, type VrSite, type VrStart, type VrSun } from "../../doc/vr";
+import { keyDate, shiftTime, sunDirection, sunPosition, sunriseSunset, sunTimeText, type SunTime } from "../../geom/sun";
+import { lightFor, siteFor, startTime, sunLines } from "./vrSun";
 import type { Vec3 } from "../../doc/types";
 import type { RebuildView } from "../../worker/protocol";
 import { centreOf, itemOfFace, itemOfMove, itemsOf, itemTriangles, itemUvs, type VrItem } from "./items";
@@ -66,6 +68,8 @@ export interface XrHost {
   canInspect?(): boolean;
   /** Start by holding it (a part with no start point to stand at); else walk through it. */
   startInspecting?(): boolean;
+  /** The document's site (for the sun) and the date and time VR starts at. */
+  sun?(): { site: VrSite | null; sun: VrSun | null };
 }
 
 export type VrTool = "teleport" | "measure" | "pin" | "move";
@@ -217,7 +221,22 @@ export class XrWalk {
   private gizmo = new THREE.Group();
   /** Show / hide: what is hidden in VR (components in an assembly, bodies in a part), and the menu's page of it. */
   private hiddenGroups = new Set<string>();
-  private page: "main" | "show" | "keys" = "main";
+  private page: "main" | "show" | "keys" | "sun" = "main";
+  /** The sun: its light (casting shadows), the site it is worked out for, and the date and time now. */
+  private sun = new THREE.DirectionalLight(0xffffff, 1.6);
+  private back = new THREE.DirectionalLight(0xffffff, 0.6);
+  private ambient = new THREE.AmbientLight(0xffffff, 0.9);
+  private site: VrSite = { latitude: 35, longitude: 0, utcOffset: 0, north: 90 };
+  private siteGuessed = true;
+  private when: SunTime = { year: 2026, month: 6, day: 21, minutes: 720 };
+  private shadows = true;
+  /** Playing the day: sun minutes per real second (0: still). */
+  private playing = 0;
+  /** The model's box when VR started (mm, model axes): what the sun's shadows have to cover. */
+  private modelBox = new THREE.Box3();
+  /** Meshes made to cast and take shadows in VR, and how they were. */
+  private shadowed: { mesh: THREE.Mesh; cast: boolean; receive: boolean }[] = [];
+  private shadowMapWas = false;
   /** Typing a note's words (the menu shows a keyboard): the pin, what is typed so far, shift for the next letter. */
   private typing: { pin: string; text: string; shift: boolean } | null = null;
   private showPage = 0;
@@ -268,11 +287,13 @@ export class XrWalk {
     grid.position.y = 0.002;
     this.floor.add(lawn, grid);
     this.rig.name = "xr-rig";
-    const sun = new THREE.DirectionalLight(0xffffff, 1.6);
-    sun.position.set(30, 50, 20);
-    const back = new THREE.DirectionalLight(0xffffff, 0.6);
-    back.position.set(-25, 30, -40);
-    this.lights.add(sun, back, new THREE.AmbientLight(0xffffff, 0.9));
+    this.sun.name = "xr-sun";
+    this.sun.position.set(30, 50, 20);
+    this.sun.shadow.mapSize.set(2048, 2048);
+    this.sun.shadow.bias = -0.0004;
+    this.sun.shadow.normalBias = 0.02;
+    this.back.position.set(-25, 30, -40);
+    this.lights.add(this.sun, this.sun.target, this.back, this.ambient);
     this.ground = new THREE.Mesh(new THREE.CircleGeometry(400000, 64), new THREE.MeshLambertMaterial({ color: 0x8aa66a }));
     this.ground.name = "xr-ground";
     this.target = new THREE.Mesh(new THREE.RingGeometry(0.18, 0.24, 40).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0x4fc3f7, transparent: true, opacity: 0.9, depthTest: false }));
@@ -330,6 +351,7 @@ export class XrWalk {
     scene.add(this.rig, this.lights, this.target, this.vignette, this.pointer, this.menuDot);
     this.background = scene.background;
     scene.background = new THREE.Color(0xbfd9ef);
+    this.startSun(model, box);
     this.startNow = this.host.start() ?? defaultStart(box);
     if (this.host.startInspecting?.()) this.toInspect(false);
     else this.toWalk(false);
@@ -387,6 +409,7 @@ export class XrWalk {
     this.hide(null);
     this.dropDraw();
     this.rays = null;
+    this.stopSun();
     scene.add(model);
     for (const o of this.culled) o.frustumCulled = true;
     this.culled = [];
@@ -1556,6 +1579,113 @@ export class XrWalk {
     return Math.atan2(-v.z, v.x);
   }
 
+  // ------------------------------------------------------------------ the sun
+
+  /** The sun as VR starts: the document's site (or a guess) and date and time (or now), shadows on, the model casting them. */
+  private startSun(model: THREE.Object3D, box: THREE.Box3): void {
+    const doc = this.host.sun?.() ?? { site: null, sun: null };
+    const offset = -new Date().getTimezoneOffset() / 60;
+    let tz = "";
+    try {
+      tz = Intl.DateTimeFormat().resolvedOptions().timeZone ?? "";
+    } catch {
+      tz = "";
+    }
+    const s = siteFor(doc.site, tz, offset);
+    this.site = s.site;
+    this.siteGuessed = s.guessed;
+    this.when = startTime(doc.sun, new Date(), this.site.utcOffset);
+    this.shadows = doc.sun?.shadows !== false;
+    this.playing = 0;
+    this.modelBox.copy(box);
+    const renderer = this.host.renderer;
+    this.shadowMapWas = renderer.shadowMap.enabled;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.markShadows(model);
+    this.setShadows(this.shadows);
+  }
+
+  /** Every mesh of the model (and the ground) casts and takes shadows; edges and lines don't. */
+  private markShadows(root: THREE.Object3D): void {
+    const mark = (o: THREE.Object3D, cast: boolean) => {
+      const m = o as THREE.Mesh;
+      if (!m.isMesh || this.shadowed.some((x) => x.mesh === m)) return;
+      this.shadowed.push({ mesh: m, cast: m.castShadow, receive: m.receiveShadow });
+      m.castShadow = cast;
+      m.receiveShadow = true;
+    };
+    root.traverse((o) => mark(o, true));
+    mark(this.ground, false);
+    for (const o of this.floor.children) mark(o, false);
+  }
+
+  /** Shadows on or off (the materials recompiled to suit). */
+  private setShadows(on: boolean): void {
+    this.shadows = on;
+    const renderer = this.host.renderer;
+    if (renderer.shadowMap.enabled !== on) {
+      renderer.shadowMap.enabled = on;
+      for (const { mesh } of this.shadowed) for (const mat of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) mat.needsUpdate = true;
+    }
+    this.sun.castShadow = on;
+  }
+
+  /** Back as the desktop had it. */
+  private stopSun(): void {
+    for (const { mesh, cast, receive } of this.shadowed) {
+      mesh.castShadow = cast;
+      mesh.receiveShadow = receive;
+    }
+    this.shadowed = [];
+    this.playing = 0;
+    this.setShadows(this.shadowMapWas);
+    this.sun.castShadow = false;
+  }
+
+  /**
+   * The sun where the site, date and time put it, over the model wherever it is now (walked, held or a dollhouse):
+   * its light from that way, its shadow box over the model (longer when the sun is low), the sky and fill to suit.
+   */
+  private updateSun(): void {
+    const p = sunPosition(this.site, this.when);
+    const look = lightFor(p.elevation);
+    const d = sunDirection(p.azimuth, Math.max(p.elevation, 0.5), this.site.north);
+    this.zup.updateWorldMatrix(true, false);
+    const box = this.modelBox.isEmpty() ? new THREE.Box3(new THREE.Vector3(-5000, -5000, 0), new THREE.Vector3(5000, 5000, 3000)) : this.modelBox;
+    const centre = this.zup.localToWorld(box.getCenter(new THREE.Vector3()));
+    const scale = new THREE.Vector3().setFromMatrixScale(this.zup.matrixWorld).x;
+    const r = Math.max(0.5, (box.getSize(new THREE.Vector3()).length() / 2) * scale);
+    const dir = new THREE.Vector3(...d).transformDirection(this.zup.matrixWorld);
+    // A low sun throws long shadows: the box reaches further (up to three times the model's size).
+    const reach = r * (1 + Math.min(2, 1 / Math.tan(Math.max(p.elevation, 5) * (Math.PI / 180)) / 2));
+    const dist = r * 2 + 1;
+    this.sun.position.copy(centre).addScaledVector(dir, dist);
+    this.sun.target.position.copy(centre);
+    const cam = this.sun.shadow.camera;
+    if (cam.right !== reach || cam.far !== dist + reach) {
+      cam.left = -reach;
+      cam.right = reach;
+      cam.top = reach;
+      cam.bottom = -reach;
+      cam.near = Math.max(0.05, dist - reach);
+      cam.far = dist + reach;
+      cam.updateProjectionMatrix();
+    }
+    this.sun.intensity = look.sun;
+    this.sun.color.setHex(look.sunColor);
+    this.sun.visible = look.sun > 0;
+    this.ambient.intensity = look.ambient;
+    this.back.intensity = look.back;
+    const sky = this.host.scene.background;
+    if (sky instanceof THREE.Color) sky.setHex(look.sky);
+  }
+
+  /** The sun moved to another time (a menu button): said, and the menu redrawn. */
+  private sunTo(t: SunTime, quiet = false): void {
+    this.when = t;
+    if (!quiet) this.say(sunTimeText(t));
+  }
+
   // ------------------------------------------------------------------ menu
 
   private layoutMenu(): void {
@@ -1620,6 +1750,35 @@ export class XrWalk {
       this.menu.draw();
       return;
     }
+    if (this.page === "sun") {
+      const w = 0.22;
+      const x = (i: number) => 0.035 + i * 0.235;
+      const rs = sunriseSunset(this.site, this.when);
+      this.menu.title = "Sun and shadows";
+      this.menu.buttons = [
+        b("sun:month-", "◀ Month", x(0), 0.14, w),
+        b("sun:month+", "Month ▶", x(1), 0.14, w),
+        b("sun:week-", "◀ Week", x(2), 0.14, w),
+        b("sun:week+", "Week ▶", x(3), 0.14, w),
+        b("sun:hour-", "−1 hour", x(0), 0.27, w),
+        b("sun:min-", "−15 min", x(1), 0.27, w),
+        b("sun:min+", "+15 min", x(2), 0.27, w),
+        b("sun:hour+", "+1 hour", x(3), 0.27, w),
+        b("sun:summer", "Midsummer", x(0), 0.4, w),
+        b("sun:winter", "Midwinter", x(1), 0.4, w),
+        b("sun:equinox", "Equinox", x(2), 0.4, w),
+        b("sun:now", "Now", x(3), 0.4, w),
+        b("sun:rise", "Sunrise", x(0), 0.53, w, false),
+        b("sun:set", "Sunset", x(1), 0.53, w, false),
+        b("sun:play", this.playing ? "Stop the day" : "Play the day", x(2), 0.53, w, this.playing !== 0),
+        b("sun:shadows", this.shadows ? "Shadows: on" : "Shadows: off", x(3), 0.53, w, this.shadows),
+        b("sun:back", "Back", x(3), 0.66, w),
+      ];
+      if (!rs) this.menu.buttons = this.menu.buttons.filter((x) => x.id !== "sun:rise" && x.id !== "sun:set");
+      this.menu.lines = sunLines(this.site, this.siteGuessed, this.when);
+      this.menu.draw();
+      return;
+    }
     const tools: [VrTool, string][] = [["teleport", "Teleport"], ["measure", "Measure"], ["pin", "Pin"], ["move", "Move"]];
     const tags = PIN_TAGS;
     this.menu.title = "Cocaide VR";
@@ -1630,9 +1789,10 @@ export class XrWalk {
       b("showhide", this.hiddenGroups.size ? `Show / hide (${this.hiddenGroups.size} hidden)` : "Show / hide", 0.035, row(0.53), 0.3, this.hiddenGroups.size > 0),
       b("start", "Back to the start", 0.35, row(0.53), 0.3),
       this.host.canInspect?.() ? b("inspect", "Hold it", 0.665, row(0.53), 0.3) : b("dollhouse", this.dollhouse ? "Full size" : "Dollhouse", 0.665, row(0.53), 0.3, !!this.dollhouse),
-      b("nextPin", `Next pin (${n.pins.length + this.pins.length})`, 0.035, row(0.66), 0.3),
-      b("undo", "Undo", 0.35, row(0.66), 0.3),
-      b("exit", "Leave VR", 0.665, row(0.66), 0.3, false),
+      b("nextPin", `Next pin (${n.pins.length + this.pins.length})`, 0.035, row(0.66), 0.22),
+      b("undo", "Undo", 0.27, row(0.66), 0.22),
+      b("sun", `Sun · ${sunTimeText(this.when).split(" ").pop()}`, 0.505, row(0.66), 0.22, this.playing !== 0),
+      b("exit", "Leave VR", 0.74, row(0.66), 0.225, false),
     ];
     const moved = [...this.placed.values()].filter((p) => Math.hypot(...p.move) > 0.5 || p.turn).length;
     this.menu.lines = [
@@ -1687,7 +1847,9 @@ export class XrWalk {
     } else if (id === "showhide") {
       this.page = "show";
       this.showPage = 0;
-    } else if (id === "show:back") this.page = "main";
+    } else if (id === "show:back" || id === "sun:back") this.page = "main";
+    else if (id === "sun") this.page = "sun";
+    else if (id.startsWith("sun:")) this.sunPick(id.slice(4));
     else if (id === "show:prev") this.showPage = Math.max(0, this.showPage - 1);
     else if (id === "show:next") this.showPage = (this.showPage + 1) % Math.max(1, Math.ceil(this.showList().length / 12));
     else if (id === "show:all") {
@@ -1720,6 +1882,39 @@ export class XrWalk {
     else if (id === "exit") return this.exit();
     this.layoutMenu();
     for (const c of this.controllers) this.hintFor(c);
+  }
+
+  /** A button of the Sun page. */
+  private sunPick(what: string): void {
+    const t = this.when;
+    const step: Record<string, { minutes?: number; months?: number; days?: number }> = {
+      "month-": { months: -1 },
+      "month+": { months: 1 },
+      "week-": { days: -7 },
+      "week+": { days: 7 },
+      "hour-": { minutes: -60 },
+      "hour+": { minutes: 60 },
+      "min-": { minutes: -15 },
+      "min+": { minutes: 15 },
+    };
+    if (step[what]) return this.sunTo(shiftTime(t, step[what]));
+    if (what === "summer" || what === "winter" || what === "equinox") return this.sunTo({ ...t, ...keyDate(t.year, this.site.latitude, what) });
+    if (what === "now") return this.sunTo(startTime(null, new Date(), this.site.utcOffset));
+    if (what === "rise" || what === "set") {
+      const rs = sunriseSunset(this.site, t);
+      if (rs) this.sunTo({ ...t, minutes: Math.round(what === "rise" ? rs.rise + 10 : rs.set - 10) });
+      return;
+    }
+    if (what === "play") {
+      // An hour of sun every two seconds.
+      this.playing = this.playing ? 0 : 30;
+      this.say(this.playing ? "Playing the day: an hour every two seconds" : `Stopped at ${sunTimeText(this.when)}`);
+      return;
+    }
+    if (what === "shadows") {
+      this.setShadows(!this.shadows);
+      this.say(this.shadows ? "Shadows on" : "Shadows off (lighter on the headset)");
+    }
   }
 
   /** The menu button the right ray points at. */
@@ -1860,11 +2055,17 @@ export class XrWalk {
     const t = performance.now();
     const dt = Math.max(0, Math.min(0.1, (t - this.last) / 1000));
     this.last = t;
+    if (this.playing) {
+      this.when = shiftTime(this.when, { minutes: this.playing * dt });
+      if (this.menuOpen && this.page === "sun") this.layoutMenu();
+    }
+    this.updateSun();
     // The model rebuilt while in VR: draw the new one (sorted again); shown again by the desktop's display style: hide it.
     const m = this.host.mesh();
     if (this.draw && m !== this.draw.from) {
       this.buildDraw();
       this.applyHidden();
+      this.markShadows(this.host.model);
     } else if (this.draw?.from.visible) this.draw.from.visible = false;
     // Holding a part: it goes in front of you once the headset knows where you are.
     if (this.inspecting && this.needsPlace && this.head().lengthSq() > 0.01) {
@@ -2136,6 +2337,31 @@ export class XrWalk {
       hidden: [...this.hiddenGroups],
       showList: this.showList(),
       mode: this.inspecting ? "inspect" : "walk",
+      page: this.page,
+      sun: (() => {
+        const p = sunPosition(this.site, this.when);
+        // The way the light comes from, in model axes (Z up), from where the light and its target are.
+        const inv = new THREE.Matrix4().copy(this.zup.matrixWorld).invert();
+        const from = this.sun.position.clone().applyMatrix4(inv).sub(this.sun.target.position.clone().applyMatrix4(inv)).normalize();
+        return {
+          when: sunTimeText(this.when),
+          site: this.site,
+          guessed: this.siteGuessed,
+          azimuth: Math.round(p.azimuth * 10) / 10,
+          elevation: Math.round(p.elevation * 10) / 10,
+          from: from.toArray().map((v) => Math.round(v * 1000) / 1000),
+          shadows: this.shadows,
+          shadowMap: this.host.renderer.shadowMap.enabled,
+          /** The shadow map has been drawn (the sun cast shadows in a frame). */
+          drawnShadow: !!this.sun.shadow.map,
+          casting: this.shadowed.filter((x) => x.mesh.castShadow).length,
+          on: this.sun.visible,
+          intensity: Math.round(this.sun.intensity * 100) / 100,
+          sky: (this.host.scene.background as THREE.Color | null)?.getHex?.() ?? null,
+          playing: this.playing,
+          lines: this.page === "sun" && this.menuOpen ? this.menu.lines : [],
+        };
+      })(),
       held: (() => {
         const p = this.heldPose();
         const c = this.heldCentre();
