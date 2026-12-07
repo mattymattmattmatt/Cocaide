@@ -39,6 +39,7 @@ import { MenuItem, Popup } from "./tools";
 import { DatumLayer, type DatumLabel } from "./viewport/datums";
 import { EvalLayer, type EvalOverlay } from "./viewport/evalLayer";
 import { XrWalk } from "./vr/xrWalk";
+import { PhoneWalk } from "./mobile/phoneWalk";
 import { itemOfMove, itemsOf, itemTriangles } from "./vr/items";
 import { disposeSprite, textSprite } from "./vr/vrText";
 import { niceName, PIN_COLORS, PIN_WORDS } from "../doc/vr";
@@ -162,6 +163,8 @@ interface Props {
   onMessage?(text: string): void;
   /** Set by the view: runs one of its commands ("view.fit", "view.normal", "view.top"…), for the right-click menu; `at` is where it was asked (Select Other lists what is under it). */
   commandsRef?: { current: ((id: string, at?: { x: number; y: number }) => void) | null };
+  /** The phone walkthrough (the touch viewer's Walk): handed out here for the viewer's controls to drive. */
+  walkRef?: { current: PhoneWalk | null };
   /** What is shown of the reference geometry (planes, axes, points, the origin): view state, kept by the app. */
   datumView?: DatumView;
   /** The "Planes" toggle (and its key): every plane, axis and point shown or hidden. */
@@ -408,6 +411,7 @@ export function Viewport({
   nodes = NO_NODES,
   onMessage,
   commandsRef,
+  walkRef,
   datumView = DEFAULT_DATUM_VIEW,
   onDatumView,
   display = DEFAULT_DISPLAY,
@@ -774,9 +778,11 @@ export function Viewport({
       }
     };
 
+    /** A phone's walk is drawing the frames itself. */
+    let walkOn = false;
     const render = () => {
-      // In VR the walkthrough draws every frame itself, from the headset.
-      if (renderer.xr.isPresenting) return;
+      // In VR (and on a phone's walk) the walkthrough draws every frame itself.
+      if (renderer.xr.isPresenting || walkOn) return;
       if (!perspective) syncOrtho();
       // The VR notes' labels and pin heads stay the same size on screen, however far you zoom.
       if (vrNotesRef.current?.children.length) {
@@ -2674,6 +2680,17 @@ export function Viewport({
         edgeAttr.needsUpdate = true;
       }
     };
+    const walk = new PhoneWalk({
+      renderer,
+      scene,
+      model,
+      mesh: () => mesh,
+      start: () => vrLive.current?.start ?? null,
+      sun: () => ({ site: vrLive.current?.site ?? null, sun: vrLive.current?.sun ?? null }),
+      onActive: (on) => (walkOn = on),
+      render: () => render(),
+    });
+    if (walkRef) walkRef.current = walk;
     const xr = new XrWalk({
       renderer,
       scene,
@@ -2690,6 +2707,7 @@ export function Viewport({
       canInspect: () => !!vrLive.current?.inspect,
       startInspecting: () => !!vrLive.current?.inspect && !vrLive.current?.start,
       sun: () => ({ site: vrLive.current?.site ?? null, sun: vrLive.current?.sun ?? null }),
+      project: () => vrLive.current?.project ?? "Cocaide",
     });
     // The VR notes on the desktop: each moved piece as a ghost where it was put (onion skin), each pin with its note.
     const vrNotes = new THREE.Group();
@@ -2792,6 +2810,8 @@ export function Viewport({
         el.removeEventListener("click", vrSwallow, true);
         window.removeEventListener("keydown", vrKey, true);
         if (xr.active) xr.exit();
+        walk.exit();
+        if (walkRef?.current === walk) walkRef.current = null;
       },
     };
     syncVr();
@@ -2886,6 +2906,8 @@ export function Viewport({
         enterVr: () => xr.enter(),
         vrState: () => xr.state(),
         vrPress: (id: string) => xr.press(id),
+        vrShoot: () => xr.takePhoto(),
+        walkState: () => walk.state(),
         vrStandAt: (at: [number, number, number], heading: number) => xr.standAt({ at, heading }),
         vrWorldOf: (p: [number, number, number]) => xr.worldOf(p),
         vrNotes: () => vrNotes.children.length,
@@ -3725,6 +3747,12 @@ export function Viewport({
           <button onClick={() => vrApi.current?.enter()} title="Enter VR: walk around the design at full size (left trigger teleports, X the menu, Y back to the start, B roof off, grip picks up furniture)" data-testid="view-vr">
             <Icon name="perspective" />
             <span className="label">VR</span>
+          </button>
+        )}
+        {vr?.onPhotos && (vr.photoCount ?? 0) > 0 && (
+          <button onClick={() => vr.onPhotos?.()} title="The photos taken in VR and on a phone's walk: look through them, download or share them" data-testid="view-photos">
+            <Icon name="photos" />
+            <span className="label">Photos ({vr.photoCount})</span>
           </button>
         )}
         <span className="sep" />

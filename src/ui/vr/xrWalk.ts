@@ -16,6 +16,9 @@
 //               floor); A: undo; B: roof off.
 //   Either grip: in Move, carry what is picked (or the piece you point at), put it
 //               down where you let go.
+//               Camera: the right hand holds a camera, its screen showing what
+//               it sees; the trigger takes a photo (kept in the browser's
+//               photos), the stick up and down zooms.
 //   Menu: tools, snapping, the pin's kind, roof, back to the start, the
 //   dollhouse (the model small in front of you, to hold like a part: grip to
 //   pick it up, both grips to turn and size it; point at a floor in it and
@@ -44,6 +47,8 @@ import { RayIndex } from "./rayIndex";
 import { faceCard, faceName, mm, pairCard, type FaceCard } from "./vrMeasure";
 import { closestOnTriangle, meshClosest, primitives } from "../evaluate/meshDistance";
 import type { FaceInfo } from "../../kernel/topology";
+import { FOCAL_MAX, FOCAL_MIN, LENSES, LEVEL_WORDS, lensText, SHAPES, VrCamera, type Level, type Shape } from "./vrCamera";
+import { pixelsToJpeg, savePhoto } from "../photos/store";
 
 export interface XrHost {
   renderer: THREE.WebGLRenderer;
@@ -70,9 +75,11 @@ export interface XrHost {
   startInspecting?(): boolean;
   /** The document's site (for the sun) and the date and time VR starts at. */
   sun?(): { site: VrSite | null; sun: VrSun | null };
+  /** The project's name, for the photos taken. */
+  project?(): string;
 }
 
-export type VrTool = "teleport" | "measure" | "pin" | "move";
+export type VrTool = "teleport" | "measure" | "pin" | "move" | "camera";
 
 /** A model point (mm, Z up) as the rig's child sees it (m, Y up). */
 export const toXr = (p: [number, number, number]) => new THREE.Vector3(p[0] / 1000, p[2] / 1000, -p[1] / 1000);
@@ -221,7 +228,11 @@ export class XrWalk {
   private gizmo = new THREE.Group();
   /** Show / hide: what is hidden in VR (components in an assembly, bodies in a part), and the menu's page of it. */
   private hiddenGroups = new Set<string>();
-  private page: "main" | "show" | "keys" | "sun" = "main";
+  private page: "main" | "show" | "keys" | "sun" | "camera" = "main";
+  /** The camera (the Camera tool): held in the right hand; the photos taken this visit. */
+  private cam = new VrCamera();
+  private photosTaken = 0;
+  private lastPhoto: { width: number; height: number; caption: string; bytes: number } | null = null;
   /** The sun: its light (casting shadows), the site it is worked out for, and the date and time now. */
   private sun = new THREE.DirectionalLight(0xffffff, 1.6);
   private back = new THREE.DirectionalLight(0xffffff, 0.6);
@@ -405,6 +416,8 @@ export class XrWalk {
       if (c.hint) disposeSprite(c.hint);
     }
     this.controllers = [];
+    this.cam.dispose();
+    if (this.tool === "camera") this.tool = "teleport";
     this.clearNotes();
     this.hide(null);
     this.dropDraw();
@@ -500,7 +513,7 @@ export class XrWalk {
       c.hint.removeFromParent();
       disposeSprite(c.hint);
     }
-    const tool = this.tool === "pin" ? `Pin: ${PIN_WORDS[this.pinTag]}` : this.tool === "measure" ? `Measure ${this.measureMode}` : this.tool[0].toUpperCase() + this.tool.slice(1);
+    const tool = this.tool === "pin" ? `Pin: ${PIN_WORDS[this.pinTag]}` : this.tool === "measure" ? `Measure ${this.measureMode}` : this.tool === "camera" ? "Trigger: photo · stick ↕ zoom" : this.tool[0].toUpperCase() + this.tool.slice(1);
     const words = this.inspecting
       ? c.hand === "left"
         ? "Grip holds · X menu"
@@ -513,7 +526,8 @@ export class XrWalk {
           ? "Point and click"
           : `${tool} · A undo`;
     c.hint = cardSprite(words, "", c.hand === "left" ? VR_COLORS.hover : VR_COLORS.measure, 0.00022);
-    c.hint.position.set(0, 0.05, 0.02);
+    // Holding the camera, the words go under the hand, clear of its screen.
+    c.hint.position.set(0, this.tool === "camera" && c.hand === "right" ? -0.045 : 0.05, 0.02);
     c.grip.add(c.hint);
   }
 
@@ -1750,6 +1764,29 @@ export class XrWalk {
       this.menu.draw();
       return;
     }
+    if (this.page === "camera") {
+      const c = this.cam;
+      const w = 0.22;
+      const x = (i: number) => 0.035 + i * 0.235;
+      this.menu.title = `Camera · ${lensText(c.focal, c.shape, c.level)}`;
+      this.menu.buttons = [
+        ...LENSES.map((f, i) => b(`camera:lens:${f}`, `${f} mm${f === 16 ? " wide" : f === 50 ? " close" : ""}`, x(i), 0.14, w, Math.round(c.focal) === f)),
+        ...(Object.keys(SHAPES) as Shape[]).map((k, i) => b(`camera:shape:${k}`, SHAPES[k].label, x(i), 0.27, w, c.shape === k)),
+        ...(["free", "level", "upright"] as Level[]).map((l, i) => b(`camera:level:${l}`, LEVEL_WORDS[l], 0.035 + i * 0.315, 0.4, 0.3, c.level === l)),
+        b("camera:notes", c.notes ? "Pins and measures: in the photo" : "Pins and measures: left out", 0.035, 0.53, 0.455, c.notes),
+        b("camera:grid", c.grid ? "Grid on the screen: on" : "Grid on the screen: off", 0.51, 0.53, 0.455, c.grid),
+        b("sun", `Sun · ${sunTimeText(this.when).split(" ").pop()}`, x(0), 0.66, w, this.playing !== 0),
+        b("roof", this.roofOff ? "Cut above: on" : "Cut above: off", x(1), 0.66, w, this.roofOff),
+        b("camera:back", "Done", x(2), 0.66, w, true),
+        b("exit", "Leave VR", x(3), 0.66, w),
+      ];
+      this.menu.lines = [
+        `${this.photosTaken} photo${this.photosTaken === 1 ? "" : "s"} this visit · right trigger takes one · right stick up and down zooms (${FOCAL_MIN}–${FOCAL_MAX} mm)`,
+        c.level === "upright" ? "Upright: the camera stays level and the frame shifts, so walls stay straight up" : "Kept in this browser: open Photos at the desk to download or share them",
+      ];
+      this.menu.draw();
+      return;
+    }
     if (this.page === "sun") {
       const w = 0.22;
       const x = (i: number) => 0.035 + i * 0.235;
@@ -1779,11 +1816,11 @@ export class XrWalk {
       this.menu.draw();
       return;
     }
-    const tools: [VrTool, string][] = [["teleport", "Teleport"], ["measure", "Measure"], ["pin", "Pin"], ["move", "Move"]];
+    const tools: [VrTool, string][] = [["teleport", "Teleport"], ["measure", "Measure"], ["pin", "Pin"], ["move", "Move"], ["camera", "Camera"]];
     const tags = PIN_TAGS;
     this.menu.title = "Cocaide VR";
     this.menu.buttons = [
-      ...tools.map(([t, l], i) => b(`tool:${t}`, l, 0.035 + i * 0.235, row(0.14), 0.22, this.tool === t)),
+      ...tools.map(([t, l], i) => b(`tool:${t}`, l, 0.035 + i * 0.188, row(0.14), 0.178, this.tool === t)),
       ...this.measureButtons(b),
       ...tags.map((t, i) => b(`tag:${t}`, PIN_WORDS[t], 0.035 + i * 0.188, row(0.4), 0.178, this.pinTag === t && this.tool === "pin", `#${PIN_COLORS[t].toString(16).padStart(6, "0")}`)),
       b("showhide", this.hiddenGroups.size ? `Show / hide (${this.hiddenGroups.size} hidden)` : "Show / hide", 0.035, row(0.53), 0.3, this.hiddenGroups.size > 0),
@@ -1817,7 +1854,8 @@ export class XrWalk {
     // Closing the keyboard (X) keeps what was typed.
     if (this.menuOpen && this.typing && page === "main") return this.finishTyping();
     this.menuOpen = !this.menuOpen;
-    this.page = page;
+    // Holding the camera, the menu opens on its settings.
+    this.page = page === "main" && this.tool === "camera" ? "camera" : page;
     if (this.menuOpen) {
       this.layoutMenu();
       const head = this.head();
@@ -1840,14 +1878,24 @@ export class XrWalk {
         this.paintSelection();
         this.placeGizmo();
       }
-      this.say(`${this.tool[0].toUpperCase()}${this.tool.slice(1)}`);
+      if (this.tool === "camera") this.page = "camera";
+      else this.say(`${this.tool[0].toUpperCase()}${this.tool.slice(1)}`);
+      this.holdCamera();
+    } else if (id === "camera:back") {
+      this.page = "main";
+      this.toggleMenu();
+      this.say("Right trigger: take a photo");
+      return;
+    } else if (id.startsWith("camera:")) {
+      this.cameraPick(id.slice(7));
     } else if (id.startsWith("tag:")) {
       this.pinTag = id.slice(4) as PinTag;
       this.tool = "pin";
     } else if (id === "showhide") {
       this.page = "show";
       this.showPage = 0;
-    } else if (id === "show:back" || id === "sun:back") this.page = "main";
+    } else if (id === "show:back") this.page = "main";
+    else if (id === "sun:back") this.page = this.tool === "camera" ? "camera" : "main";
     else if (id === "sun") this.page = "sun";
     else if (id.startsWith("sun:")) this.sunPick(id.slice(4));
     else if (id === "show:prev") this.showPage = Math.max(0, this.showPage - 1);
@@ -1882,6 +1930,67 @@ export class XrWalk {
     else if (id === "exit") return this.exit();
     this.layoutMenu();
     for (const c of this.controllers) this.hintFor(c);
+  }
+
+  /** A button of the Camera page. */
+  private cameraPick(what: string): void {
+    const c = this.cam;
+    const at = what.indexOf(":");
+    const kind = at < 0 ? what : what.slice(0, at);
+    const value = at < 0 ? "" : what.slice(at + 1);
+    if (kind === "lens") c.focal = Number(value);
+    else if (kind === "shape") c.setShape(value as Shape);
+    else if (kind === "level") c.level = value as Level;
+    else if (kind === "notes") c.notes = !c.notes;
+    else if (kind === "grid") c.grid = !c.grid;
+  }
+
+  /** The camera in the right hand while the Camera tool is in use, put away otherwise. */
+  private holdCamera(): void {
+    const r = this.controller("right");
+    if (this.tool === "camera" && r) {
+      if (this.cam.device.parent !== r.grip) r.grip.add(this.cam.device);
+    } else this.cam.device.removeFromParent();
+  }
+
+  /** What a photo leaves out: hands, rays, the menu, labels, handles; pins and measures unless asked. */
+  private photoHides(): THREE.Object3D[] {
+    const out: THREE.Object3D[] = [this.target, this.vignette, this.pointer, this.menuDot, this.menu.mesh, this.gizmo];
+    for (const c of this.controllers) out.push(c.grip, c.arc);
+    if (this.toast) out.push(this.toast);
+    if (this.faceHover) out.push(...this.faceHover.objs, this.faceHover.label);
+    if (this.measuring) out.push(this.measuring.marker, ...this.measuring.live);
+    if (!this.cam.notes) {
+      for (const objs of this.pinObjs.values()) out.push(...objs);
+      for (const m of this.measures) out.push(...m.objs);
+    }
+    return out;
+  }
+
+  /** Take a photo with the camera: drawn at full size, kept in the browser's photos. */
+  async takePhoto(): Promise<{ width: number; height: number; caption: string; bytes: number } | null> {
+    const r = this.controller("right");
+    if (!r || this.cam.busy || !this.session) return null;
+    this.cam.busy = true;
+    this.cam.aim(r.grip);
+    this.cam.flash();
+    this.pulse("right", 0.8, 60);
+    try {
+      const shot = await this.cam.shoot(this.host.renderer, this.host.scene, this.photoHides());
+      const blob = await pixelsToJpeg(shot.pixels, shot.width, shot.height);
+      const caption = `${lensText(this.cam.focal, this.cam.shape, this.cam.level)} · sun ${sunTimeText(this.when)}`;
+      await savePhoto({ project: this.host.project?.() ?? "Cocaide", taken: new Date().toISOString(), width: shot.width, height: shot.height, from: "vr", caption, blob });
+      this.photosTaken++;
+      this.lastPhoto = { width: shot.width, height: shot.height, caption, bytes: blob.size };
+      this.say(`Photo ${this.photosTaken} saved`);
+      if (this.menuOpen && this.page === "camera") this.layoutMenu();
+      return this.lastPhoto;
+    } catch (e) {
+      this.say(`The photo didn't work: ${(e as Error).message}`);
+      return null;
+    } finally {
+      this.cam.busy = false;
+    }
   }
 
   /** A button of the Sun page. */
@@ -2116,6 +2225,8 @@ export class XrWalk {
           if (tr === "press") this.pickFace(c);
         } else if (tr === "press") this.measureDown(c);
         else if (tr === "release") this.measureUp(c);
+      } else if (this.tool === "camera") {
+        if (tr === "press") void this.takePhoto();
       } else if (this.tool === "pin") {
         if (tr === "press") this.dropPin(c);
       } else if (this.tool === "move") {
@@ -2144,7 +2255,10 @@ export class XrWalk {
       }
       // The right stick up and down: up and down like a lift (to sit on a sofa or stand at a bench at its real height),
       // until a teleport puts you back on the floor.
-      if (hand === "right" && !holding && !this.inspecting && !this.dollhouse && this.carry?.hand !== "right") {
+      // With the camera: the right stick up and down zooms instead.
+      if (hand === "right" && this.tool === "camera" && !this.menuOpen && Math.abs(sy) > 0.25 && Math.abs(sx) < 0.5 && !this.turned.right) {
+        this.cam.focal = Math.min(FOCAL_MAX, Math.max(FOCAL_MIN, this.cam.focal * Math.exp(-sy * dt * 1.1)));
+      } else if (hand === "right" && this.tool !== "camera" && !holding && !this.inspecting && !this.dollhouse && this.carry?.hand !== "right") {
         // Held up or down (not sideways, and not straight after a turn) for a moment before it lifts.
         const wants = Math.abs(sy) > 0.25 && Math.abs(sx) < 0.5 && !this.turned.right;
         this.liftHold = wants ? this.liftHold + dt : 0;
@@ -2245,6 +2359,7 @@ export class XrWalk {
         }
       }
       r.ray.scale.z = len;
+      r.ray.visible = this.tool !== "camera" || this.menuOpen;
       if (this.tool === "measure" && !this.menuOpen && this.measureMode === "points") this.liveMeasure(r);
       if (this.tool === "measure" && !this.menuOpen && this.measureMode === "faces") this.hoverFace(r);
       else this.clearFaceHover();
@@ -2267,6 +2382,12 @@ export class XrWalk {
         const fwd = new THREE.Vector3(0, -0.18, -1).applyQuaternion(cam.quaternion);
         this.toast.position.copy(this.head()).add(fwd.multiplyScalar(1.1));
       }
+    }
+    // The camera's screen: what its lens sees now.
+    if (this.tool === "camera" && r) {
+      if (this.cam.device.parent !== r.grip) this.holdCamera();
+      this.cam.aim(r.grip);
+      this.cam.drawPreview(this.host.renderer, this.host.scene, this.photoHides(), this.photosTaken);
     }
     this.host.renderer.render(this.host.scene, this.host.renderer.xr.getCamera());
   }
@@ -2338,6 +2459,21 @@ export class XrWalk {
       showList: this.showList(),
       mode: this.inspecting ? "inspect" : "walk",
       page: this.page,
+      camera: {
+        held: !!this.cam.device.parent,
+        focal: Math.round(this.cam.focal * 10) / 10,
+        shape: this.cam.shape,
+        level: this.cam.level,
+        notes: this.cam.notes,
+        grid: this.cam.grid,
+        photos: this.photosTaken,
+        last: this.lastPhoto,
+        /** The lens: its vertical field of view (degrees), which way it looks (room axes) and its frame's shift. */
+        fov: Math.round(this.cam.lens.fov * 10) / 10,
+        looks: new THREE.Vector3(0, 0, -1).applyQuaternion(this.cam.lens.quaternion).toArray().map((v) => Math.round(v * 1000) / 1000),
+        roll: Math.round(((Math.asin(Math.max(-1, Math.min(1, new THREE.Vector3(1, 0, 0).applyQuaternion(this.cam.lens.quaternion).y))) * 180) / Math.PI) * 10) / 10,
+        shift: this.cam.lens.view?.enabled ? Math.round((-this.cam.lens.view.offsetY / (this.cam.lens.view.fullHeight / 2)) * 1000) / 1000 : 0,
+      },
       sun: (() => {
         const p = sunPosition(this.site, this.when);
         // The way the light comes from, in model axes (Z up), from where the light and its target are.

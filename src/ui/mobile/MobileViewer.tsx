@@ -1,11 +1,16 @@
 // The touch viewer: what a phone shows (src/ui/mobile/layout). The model fills
-// the screen; a slim bar at the top (the project, Open, Share, Full app) and
-// big buttons at the bottom: Views, Measure, Section, Parts, and the VR notes
-// when there are any. One finger turns the model, two pinch and pan, a double
+// the screen; a slim bar at the top (the project, Photos when there are any,
+// Open, Share, Full app) and big buttons at the bottom: Views, Measure,
+// Section, Parts, Walk (src/ui/mobile/MobileWalk: through it at eye height,
+// looking with the phone's motion), and the VR notes when there are any. One finger turns the model, two pinch and pan, a double
 // tap zooms in (src/ui/cadControls). Nothing here edits the design except
 // accepting or rejecting what was proposed in VR.
 
 import { useMemo, useRef, useState, type ReactNode } from "react";
+import { MobileWalk } from "./MobileWalk";
+import type { PhoneWalk } from "./phoneWalk";
+import { usePhotos } from "../photos/usePhotos";
+import { PhotoGallery } from "../photos/PhotoGallery";
 import type { RebuildView } from "../../worker/protocol";
 import type { Vec3 } from "../../doc/types";
 
@@ -70,6 +75,53 @@ export function MobileViewer(p: MobileViewerProps) {
   const [selection, setSelection] = useState<Selection>(EMPTY_SELECTION);
   const [hidden, setHidden] = useState<ReadonlySet<string>>(new Set());
   const commands = useRef<((id: string) => void) | null>(null);
+  const walkRef = useRef<PhoneWalk | null>(null);
+  const [walking, setWalking] = useState(false);
+  const [walkSay, setWalkSay] = useState<string | null>(null);
+  const [galleryOpen, setGalleryOpen] = useState(false);
+  const photos = usePhotos();
+  /** The section and fullscreen as they were before the walk, put back after it. */
+  const beforeWalk = useRef<{ section: typeof p.section.section; fullscreen: boolean } | null>(null);
+  // Walk: asked for the phone's motion first (an iPhone asks the person, and only from a tap), then through it.
+  const startWalk = async () => {
+    const walk = walkRef.current;
+    if (!walk || walking) return;
+    let motion = typeof DeviceOrientationEvent !== "undefined";
+    let note: string | null = null;
+    const ask = (DeviceOrientationEvent as unknown as { requestPermission?: () => Promise<string> } | undefined)?.requestPermission;
+    if (motion && typeof ask === "function") {
+      try {
+        motion = (await ask()) === "granted";
+      } catch {
+        motion = false;
+      }
+      if (!motion) note = "Motion not allowed: drag to look around (allow it in the browser's settings to look with the phone)";
+    }
+    setSheet(null);
+    const sec = p.section.section;
+    let fullscreen = false;
+    try {
+      if (document.fullscreenEnabled && !document.fullscreenElement) {
+        await document.documentElement.requestFullscreen({ navigationUI: "hide" });
+        fullscreen = true;
+      }
+    } catch {
+      /* not on this phone: the walk fills the viewer */
+    }
+    beforeWalk.current = { section: sec, fullscreen };
+    if (sec?.on) p.section.setSection({ ...sec, on: false });
+    setWalkSay(note);
+    setWalking(true);
+    walk.enter(motion);
+  };
+  const endWalk = () => {
+    walkRef.current?.exit();
+    setWalking(false);
+    const was = beforeWalk.current;
+    beforeWalk.current = null;
+    if (was?.section?.on) p.section.setSection(was.section);
+    if (was?.fullscreen && document.fullscreenElement) void document.exitFullscreen().catch(() => {});
+  };
   const cmd = (id: string) => commands.current?.(id);
   const measuring = sheet === "measure";
   const toggle = (s: Exclude<Sheet, null>) => setSheet((now) => (now === s ? null : s));
@@ -137,12 +189,18 @@ export function MobileViewer(p: MobileViewerProps) {
   );
 
   return (
-    <div className="mobile-viewer" data-testid="mobile-viewer">
+    <div className={`mobile-viewer${walking ? " walking" : ""}`} data-testid="mobile-viewer">
       <header className="mv-top">
         <span className="mv-name" data-testid="doc-name-mobile">
           {p.name}
         </span>
         {p.status && <span className="mv-status">{p.status}</span>}
+        {photos.length > 0 && (
+          <button type="button" className="mv-photos" onClick={() => setGalleryOpen(true)} aria-label={`Photos (${photos.length})`} data-testid="mv-photos">
+            <Icon name="photos" size={20} />
+            <span className="mv-badge">{photos.length}</span>
+          </button>
+        )}
         <button type="button" onClick={p.onOpen} aria-label="Open" data-testid="mv-open">
           <Icon name="open" size={20} />
         </button>
@@ -172,7 +230,9 @@ export function MobileViewer(p: MobileViewerProps) {
           commandsRef={commands}
           section={sec}
           onSection={p.section.setSection}
+          walkRef={walkRef}
         />
+        {walking && walkRef.current && <MobileWalk walk={walkRef.current} project={p.name} photos={photos} firstSay={walkSay} onExit={endWalk} onPhotos={() => setGalleryOpen(true)} />}
       </section>
       {sheet && (
         <div className="mv-sheet" data-testid={`mv-sheet-${sheet}`}>
@@ -294,8 +354,23 @@ export function MobileViewer(p: MobileViewerProps) {
         {btn("measure", "measure", "Measure")}
         {btn("section", "section", "Section")}
         {btn("parts", "eye", "Parts")}
+        <button type="button" onClick={() => void startWalk()} disabled={!p.view?.mesh} title="Walk through it at eye height, looking around with the phone" data-testid="mv-walk">
+          <Icon name="walk" size={22} />
+          <span>Walk</span>
+        </button>
         {p.vrNoteCount > 0 && btn("notes", "perspective", "VR notes", p.vrNoteCount)}
       </nav>
+      {galleryOpen && (
+        <div className="mv-gallery" role="dialog" aria-label="Photos" data-testid="mv-gallery">
+          <header>
+            <button type="button" onClick={() => setGalleryOpen(false)} aria-label="Close" data-testid="mv-gallery-close">
+              <Icon name="chevronLeft" size={22} />
+            </button>
+            <h2>Photos</h2>
+          </header>
+          <PhotoGallery variant="sheet" photos={photos} />
+        </div>
+      )}
     </div>
   );
 }

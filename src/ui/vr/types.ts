@@ -23,4 +23,9 @@ export interface VrViewProps {
   sun?: VrSun | null;
   /** A part (the Model tab): VR holds it to inspect (unless a start point says where to stand), and can switch to walking through it. */
   inspect?: boolean;
+  /** The project's name: what the photos taken in VR and on a phone's walk are filed under. */
+  project?: string;
+  /** How many photos are kept in this browser, and opening their gallery (a Photos button in the view's bar). */
+  photoCount?: number;
+  onPhotos?(): void;
 }

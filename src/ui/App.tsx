@@ -45,6 +45,8 @@ import { useVrPrefs } from "./vr/vrPrefs";
 import type { VrViewProps } from "./vr/types";
 import { acceptMove, vrNotesOf, vrStartOf, vrSunOf, withNotes, type VrMove, type VrPin, type VrSettings } from "../doc/vr";
 import { VrReview } from "./vr/VrReview";
+import { PhotoGallery } from "./photos/PhotoGallery";
+import { usePhotos } from "./photos/usePhotos";
 import { canAsk, modelFor } from "./ask/settings";
 import type { ProfileFacts } from "../ask/profile";
 import { BodiesPanel } from "./BodiesPanel";
@@ -936,6 +938,9 @@ export function App() {
     return d.dispatch({ type: "setVr", vr: Object.keys(next).length ? (next as VrSettings) : null });
   };
   const [vrNotesHidden, setVrNotesHidden] = useState(false);
+  // Photos taken in VR and on a phone's walk (kept in this browser), and their gallery.
+  const walkPhotos = usePhotos();
+  const [photosOpen, setPhotosOpen] = useState(false);
   const vrSettings = () => ((doc as Record<string, unknown> | null)?.vr ?? undefined) as VrSettings | undefined;
   const setVrNotes = (pins: VrPin[], moves: VrMove[]) => {
     const { pins: _p, moves: _m, ...rest } = vrSettings() ?? {};
@@ -965,6 +970,7 @@ export function App() {
   const vrReview = vrReviewOf();
   const vrProps = (placingHere: boolean, inspect = false): VrViewProps => ({
     inspect,
+    project: docName || "Cocaide",
     start: vrStart,
     site: vrSun.site,
     sun: vrSun.sun,
@@ -973,6 +979,8 @@ export function App() {
     pins: vrNotes.pins,
     moves: vrNotes.moves,
     notesHidden: vrNotesHidden,
+    photoCount: walkPhotos.length,
+    onPhotos: () => setPhotosOpen(true),
     onNotes: (pins, moves) => {
       const problem = d.dispatch({ type: "setVr", vr: withNotes(vrSettings(), pins, moves) });
       setNotice(problem ? { kind: "error", text: problem } : { kind: "info", text: `From VR: ${pins.length} pin${pins.length === 1 ? "" : "s"} and ${moves.length} move${moves.length === 1 ? "" : "s"}, saved as proposals (VR notes, at the top of the view). Save the file to keep them.` });
@@ -4059,6 +4067,7 @@ export function App() {
           />
         )}
         {mode !== "drawing" && !vrPlacing && vrReview}
+        {photosOpen && <PhotoGallery variant="dialog" photos={walkPhotos} onClose={() => setPhotosOpen(false)} />}
         {shareDialog}
         {ask.settingsOpen && (
           <AskSettingsDialog

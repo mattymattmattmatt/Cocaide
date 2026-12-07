@@ -866,6 +866,49 @@ const ICONS = {
   moveEnd: <path d="M12 4v12 M7 11l5 5 5-5 M5 20h14" />,
   robust: <path d="M12 3l7 3v5c0 5-3 8-7 10-4-2-7-5-7-10V6z M9 12l2 2 4-4" />,
   repick: <path d="M5 5l6 14 2-6 6-2z M17 17l3 3" />,
+  chevronLeft: <path d="m15 6-6 6 6 6" />,
+  // photos and the phone walkthrough
+  camera: (
+    <>
+      <path d="M4 8h3l1.6-2.5h6.8L17 8h3a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z" />
+      <circle cx="12" cy="13" r="3.5" />
+    </>
+  ),
+  photos: (
+    <>
+      <path d="M7 4h13a1 1 0 0 1 1 1v11 M3 8h14a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z" />
+      <path d="M2 17l5-4.5 4 3.5 2.5-2 4.5 4" />
+      <circle cx="13" cy="11.5" r="1" />
+    </>
+  ),
+  walk: (
+    <>
+      <circle cx="13" cy="4" r="1.8" />
+      <path d="M10 21l2.5-6 2.5 2.5V21 M12.5 15l-1-5 M11.5 10l-3.5 2v3 M11.5 10l3-1.5 2.5 3 2 .5 M12.5 15 9 14" />
+    </>
+  ),
+  download: <path d="M12 4v11 M7 10l5 5 5-5 M5 20h14" />,
+  compass: (
+    <>
+      <circle cx="12" cy="12" r="9" />
+      <path d="M14.8 9.2 13 13l-3.8 1.8L11 11z" />
+    </>
+  ),
+  phoneMotion: (
+    <>
+      <path d="M9 4h6a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H9a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1z M11 17h2" />
+      <path d="M4.5 8.5a6 6 0 0 0 0 7 M19.5 8.5a6 6 0 0 1 0 7" />
+    </>
+  ),
+  dragLook: <path d="M12 3v18 M3 12h18 M9 6l3-3 3 3 M9 18l3 3 3-3 M6 9l-3 3 3 3 M18 9l3 3-3 3" />,
+  walls: <path d="M3 20h18 M5 20V6h6v14 M13 20V10h6v10 M5 10h6 M5 14h6 M13 14h6" />,
+  ghost: <path d="M6 20V10a6 6 0 0 1 12 0v10l-2-1.5-2 1.5-2-1.5-2 1.5-2-1.5z M9.5 10.5h.01 M14.5 10.5h.01" />,
+  sun: (
+    <>
+      <circle cx="12" cy="12" r="4" />
+      <path d="M12 2v2 M12 20v2 M4.9 4.9l1.4 1.4 M17.7 17.7l1.4 1.4 M2 12h2 M20 12h2 M4.9 19.1l1.4-1.4 M17.7 6.3l1.4-1.4" />
+    </>
+  ),
   chevronRight: <path d="m9 6 6 6-6 6" />,
 } satisfies Record<string, ReactNode>;
 

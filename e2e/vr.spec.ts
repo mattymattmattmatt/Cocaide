@@ -768,3 +768,126 @@ test("the sun in VR: the site and a date set at the desk, the sun where it is in
   expect(((await page.evaluate("window.__cocaideViewport.vrState()")) as { sun: Sun }).sun.shadowMap).toBe(false);
   expect((await saved())?.sun).toEqual({ month: 6, day: 21, minutes: 720 });
 });
+
+test("the camera in VR: held in the right hand, its lens level or upright, zoomed with the stick; the trigger takes a photo (no hands in it) kept in the browser; at the desk the Photos button opens them", async ({ page }) => {
+  const problems: string[] = [];
+  page.on("pageerror", (e) => problems.push(e.message));
+  type Cam = { held: boolean; focal: number; shape: string; level: string; photos: number; last: { width: number; height: number; caption: string; bytes: number } | null; fov: number; looks: number[]; roll: number; shift: number };
+  const st = () => page.evaluate("window.__cocaideViewport.vrState()") as Promise<{ tool: string; page: string; menu: boolean; camera: Cam }>;
+  const cam = async () => (await st()).camera;
+  const press = (id: string) => page.evaluate(`window.__cocaideViewport.vrPress(${JSON.stringify(id)})`);
+  const pose = (q: number[]) => device(page, `const c = d.controllers.right; c.position.set(0.1, 1.5, -0.3); c.quaternion.set(${q.join(",")});`);
+  const xButton = async () => {
+    await device(page, "d.controllers.left.updateButtonValue('x-button', 1);");
+    await page.waitForTimeout(150);
+    await device(page, "d.controllers.left.updateButtonValue('x-button', 0);");
+    await page.waitForTimeout(150);
+  };
+  await page.getByTestId("view-vr").click();
+  await expect.poll(async () => (await vr(page)).active).toBe(true);
+  await hook(page, (h) => (h as unknown as { vrStandAt(a: number[], b: number): void }).vrStandAt([5000, 1500, 100], 90));
+
+  // The menu's Camera: the tool, its page (lens, shape, level), the camera in the right hand.
+  await press("tool:camera");
+  let s = await st();
+  expect(s.tool).toBe("camera");
+  expect(s.page).toBe("camera");
+  await expect.poll(async () => (await cam()).held).toBe(true);
+  expect(s.camera).toMatchObject({ focal: 24, shape: "3:2", level: "level", photos: 0 });
+  expect(s.camera.fov).toBeCloseTo(53.1, 0);
+
+  // Level: the wrist rolled 20°, the photo's horizon stays level; Free: it rolls with the hand.
+  const r10 = Math.sin((10 * Math.PI) / 180);
+  const c10 = Math.cos((10 * Math.PI) / 180);
+  await pose([0, 0, r10, c10]);
+  await expect.poll(async () => Math.abs((await cam()).roll)).toBeLessThan(0.5);
+  await press("camera:level:free");
+  await expect.poll(async () => Math.abs((await cam()).roll)).toBeGreaterThan(15);
+  // Upright: tipped up 20°, the camera stays level (walls stay straight up) and the frame shifts up instead.
+  await press("camera:level:upright");
+  await pose([r10, 0, 0, c10]);
+  await expect.poll(async () => Math.abs((await cam()).looks[1])).toBeLessThan(0.01);
+  s = await st();
+  expect(s.camera.shift).toBeGreaterThan(0.6);
+  expect(s.camera.shift).toBeLessThan(0.85);
+  // The lens presets; then, the menu closed, the right stick pushed up zooms in.
+  await press("camera:lens:50");
+  expect((await cam()).focal).toBe(50);
+  await expect.poll(async () => (await cam()).fov).toBeCloseTo(27, 0);
+  await press("camera:level:level");
+  await pose([0, 0, 0, 1]);
+  await xButton();
+  expect((await st()).menu).toBe(false);
+  await device(page, "d.controllers.right.updateAxes('thumbstick', 0, -1);");
+  await page.waitForTimeout(700);
+  await device(page, "d.controllers.right.updateAxes('thumbstick', 0, 0);");
+  const zoomed = (await cam()).focal;
+  expect(zoomed).toBeGreaterThan(55);
+  // Zooming didn't lift you (the stick's other job when not holding the camera).
+  expect(((await page.evaluate("window.__cocaideViewport.vrState()")) as { lift: number }).lift).toBe(0);
+
+  // The trigger takes the photo: 2400 × 1600 at 3:2, kept with its lens and the sun's time.
+  await device(page, "d.controllers.right.updateButtonValue('trigger', 1);");
+  await page.waitForTimeout(120);
+  await device(page, "d.controllers.right.updateButtonValue('trigger', 0);");
+  await expect.poll(async () => (await cam()).photos, { timeout: 30_000 }).toBe(1);
+  s = await st();
+  expect(s.camera.last).toMatchObject({ width: 2400, height: 1600 });
+  expect(s.camera.last!.caption).toMatch(/^\d+ mm · 3:2 · level · sun \d+ \w+ \d\d:\d\d$/);
+  // Portrait, by the test hook: 1920 × 2400.
+  await press("camera:shape:4:5");
+  const shot = (await page.evaluate("window.__cocaideViewport.vrShoot()")) as { width: number; height: number } | null;
+  expect(shot).toMatchObject({ width: 1920, height: 2400 });
+
+  // In the browser's photos: JPEGs that picture the scene (the sky and the lawn, not black or blank).
+  const stored = (await page.evaluate(`(async () => {
+    const db = await new Promise((res) => { const q = indexedDB.open("cocaide-photos"); q.onsuccess = () => res(q.result); });
+    const all = await new Promise((res) => { const r = db.transaction("photos").objectStore("photos").getAll(); r.onsuccess = () => res(r.result); });
+    const out = [];
+    for (const p of all) {
+      const bmp = await createImageBitmap(p.blob);
+      const c = document.createElement("canvas"); c.width = 60; c.height = 60;
+      const g = c.getContext("2d"); g.drawImage(bmp, 0, 0, 60, 60);
+      const d = g.getImageData(0, 0, 60, 60).data;
+      const top = [0, 0, 0], bottom = [0, 0, 0];
+      for (let y = 0; y < 10; y++) for (let x = 0; x < 60; x++) for (let k = 0; k < 3; k++) { top[k] += d[(y * 60 + x) * 4 + k] / 600; bottom[k] += d[((59 - y) * 60 + x) * 4 + k] / 600; }
+      out.push({ type: p.blob.type, size: p.blob.size, w: bmp.width, h: bmp.height, from: p.from, project: p.project, top: top.map(Math.round), bottom: bottom.map(Math.round) });
+    }
+    return out;
+  })()`)) as { type: string; size: number; w: number; h: number; from: string; project: string; top: number[]; bottom: number[] }[];
+  expect(stored).toHaveLength(2);
+  for (const p of stored) {
+    expect(p).toMatchObject({ type: "image/jpeg", from: "vr", project: "site" });
+    expect(p.size).toBeGreaterThan(20_000);
+    // Looking level from 1.6 m: sky (blue more than red) at the top, the slab or lawn below.
+    expect(p.top[2]).toBeGreaterThan(p.top[0]);
+    expect(Math.max(...p.top)).toBeGreaterThan(120);
+    expect(p.bottom.join()).not.toBe(p.top.join());
+  }
+  expect(stored.map((p) => `${p.w}x${p.h}`).sort()).toEqual(["1920x2400", "2400x1600"]);
+
+  // Another tool puts the camera away.
+  await press("tool:teleport");
+  await expect.poll(async () => (await cam()).held).toBe(false);
+
+  // At the desk: Photos (2) in the view's bar opens the gallery; one opens full size; deleted (asked twice).
+  await page.evaluate("window.__cocaideViewport.exitVr()");
+  await expect.poll(async () => (await vr(page)).active).toBe(false);
+  await expect(page.getByTestId("view-photos")).toHaveText(/Photos \(2\)/);
+  await page.getByTestId("view-photos").click();
+  await expect(page.getByTestId("photo-gallery")).toBeVisible();
+  await expect(page.locator(".pg-grid li")).toHaveCount(2);
+  await page.locator(".pg-grid li button").first().click();
+  await expect(page.getByTestId("photo-counter")).toHaveText("1 of 2");
+  await expect.poll(() => page.getByTestId("photo-full").evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(1000);
+  await page.keyboard.press("ArrowRight");
+  await expect(page.getByTestId("photo-counter")).toHaveText("2 of 2");
+  await page.getByTestId("photo-delete").click();
+  await expect(page.getByTestId("photo-delete")).toHaveText(/Delete\?/);
+  await page.getByTestId("photo-delete").click();
+  await expect(page.getByTestId("photo-viewer")).toHaveCount(0);
+  await expect(page.locator(".pg-grid li")).toHaveCount(1);
+  await page.getByTestId("photos-close").click();
+  await expect(page.getByTestId("view-photos")).toHaveText(/Photos \(1\)/);
+  expect(problems).toEqual([]);
+});
