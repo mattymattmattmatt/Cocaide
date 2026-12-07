@@ -65,6 +65,18 @@ if (aoOn > 0.5) {
   reflectedLight.directSpecular *= mix(1.0, vao, 0.55);
 }`;
 
+/**
+ * The renderer's programs for a material dropped (built again on its next draw), so shading it or giving it back
+ * always compiles afresh. Not just needsUpdate: three keeps each material's programs by key and, going back to one
+ * it has, skips onBeforeCompile and keeps the uniforms of whichever program it built last. Shaded again on a second
+ * visit after the desk had built a new plain program, the shaded program would run without the field's uniforms:
+ * its 3D texture left on unit 0 with a 2D one, which the GPU refuses to draw (the faces gone, the edges left).
+ */
+function forget(mat: THREE.Material): void {
+  mat.dispose();
+  mat.needsUpdate = true;
+}
+
 export class VrAo {
   on = true;
   /** The field shown (null: not built yet, or nothing to build from). */
@@ -180,7 +192,7 @@ export class VrAo {
       else m.onBeforeCompile = p.before;
       if (p.key === undefined) delete m.customProgramCacheKey;
       else m.customProgramCacheKey = p.key;
-      p.mat.needsUpdate = true;
+      forget(p.mat);
     }
     this.patched = [];
   }
@@ -207,7 +219,7 @@ export class VrAo {
           .replace("#include <aomap_fragment>", `#include <aomap_fragment>\n${FRAGMENT_BODY}`);
       };
       mat.customProgramCacheKey = () => "vr-ao-1";
-      mat.needsUpdate = true;
+      forget(mat);
     }
   }
 

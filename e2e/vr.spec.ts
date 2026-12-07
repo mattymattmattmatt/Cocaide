@@ -791,6 +791,30 @@ test("the sun in VR: the site and a date set at the desk, the sun where it is in
   expect((await saved())?.sun).toEqual({ month: 6, day: 21, minutes: 720 });
 });
 
+test("back in VR after the desk built new programs for the model (X-ray on and off), the soft shading still draws: no texture-unit clash leaving only the edges", async ({ page }) => {
+  const glErrors: string[] = [];
+  page.on("console", (m) => {
+    if (/INVALID_OPERATION/.test(m.text())) glErrors.push(m.text());
+  });
+  type Ao = { ready: boolean; materials: number };
+  const ao = async () => ((await page.evaluate("window.__cocaideViewport.vrState()")) as { ao: Ao }).ao;
+  for (let visit = 1; visit <= 2; visit++) {
+    await page.getByTestId("view-vr").click();
+    await expect.poll(async () => (await vr(page)).active).toBe(true);
+    await expect.poll(async () => (await ao()).ready, { timeout: 30_000 }).toBe(true);
+    expect((await ao()).materials).toBeGreaterThanOrEqual(2);
+    await page.waitForTimeout(800);
+    await page.evaluate("window.__cocaideViewport.exitVr()");
+    await expect.poll(async () => (await vr(page)).active).toBe(false);
+    // The desk draws the model see-through and back: new plain programs for its materials.
+    await page.getByTestId("view-xray").click();
+    await page.waitForTimeout(300);
+    await page.getByTestId("view-xray").click();
+    await page.waitForTimeout(300);
+  }
+  expect(glErrors).toEqual([]);
+});
+
 test("the camera in VR: held in the right hand, its lens level or upright, zoomed with the stick; the trigger takes a photo (no hands in it) kept in the browser; at the desk the Photos button opens them", async ({ page }) => {
   const problems: string[] = [];
   page.on("pageerror", (e) => problems.push(e.message));
