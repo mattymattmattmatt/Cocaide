@@ -1840,11 +1840,12 @@ export class XrWalk {
         b("sun:set", "Sunset", x(1), 0.53, w, false),
         b("sun:play", this.playing ? "Stop the day" : "Play the day", x(2), 0.53, w, this.playing !== 0),
         b("sun:shadows", this.shadows ? "Shadows: on" : "Shadows: off", x(3), 0.53, w, this.shadows),
-        b("sun:ao", this.ao.on ? "Soft shading: on" : "Soft shading: off", x(0), 0.66, w, this.ao.on),
+        b("sun:ao", this.ao.failure ? "Soft shading: n/a" : this.ao.on ? "Soft shading: on" : "Soft shading: off", x(0), 0.66, w, this.ao.on && !this.ao.failure),
         b("sun:back", "Back", x(3), 0.66, w),
       ];
       if (!rs) this.menu.buttons = this.menu.buttons.filter((x) => x.id !== "sun:rise" && x.id !== "sun:set");
       this.menu.lines = sunLines(this.site, this.siteGuessed, this.when);
+      if (this.ao.failure) this.menu.lines = [...this.menu.lines, `Soft shading failed here: ${this.ao.failure.slice(0, 70)}`];
       this.menu.draw();
       return;
     }
@@ -2065,7 +2066,8 @@ export class XrWalk {
       this.setShadows(!this.shadows);
       this.say(this.shadows ? "Shadows on" : "Shadows off (lighter on the headset)");
     }
-    if (what === "ao") {
+    if (what === "ao" && this.ao.failure) this.say("Soft shading can't run on this headset");
+    else if (what === "ao") {
       this.ao.setOn(!this.ao.on);
       try {
         localStorage.setItem(LOOK_KEY, JSON.stringify({ ao: this.ao.on }));
@@ -2470,6 +2472,10 @@ export class XrWalk {
       this.cam.drawPreview(this.host.renderer, this.host.scene, this.photoHides(), this.photosTaken);
     }
     this.host.renderer.render(this.host.scene, this.host.renderer.xr.getCamera());
+    if (this.ao.check(this.host.renderer)) {
+      this.say("Soft shading couldn't run on this headset, so it's off (Sun page says why)");
+      if (this.menuOpen) this.layoutMenu();
+    }
   }
 
   /** Walking: a floor up to 400 below or above your feet becomes the floor you stand on (steps, stairs, a deck). */

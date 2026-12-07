@@ -762,7 +762,7 @@ test("the sun in VR: the site and a date set at the desk, the sun where it is in
   expect((await sun()).shadowMap).toBe(true);
   // Soft shading: an occlusion field built (in a worker) from the model, read by its materials and the lawn's; off and
   // on again from the Sun page; built again when what is shown changes (a body hidden from the list).
-  type Ao = { on: boolean; ready: boolean; building: boolean; cells: number; builds: number; materials: number; compiled: number; drawing: boolean };
+  type Ao = { on: boolean; ready: boolean; building: boolean; cells: number; builds: number; materials: number; compiled: number; drawing: boolean; failure: string | null };
   const ao = async () => ((await page.evaluate("window.__cocaideViewport.vrState()")) as { ao: Ao }).ao;
   await expect.poll(async () => (await ao()).ready, { timeout: 30_000 }).toBe(true);
   let a = await ao();
@@ -770,10 +770,14 @@ test("the sun in VR: the site and a date set at the desk, the sun where it is in
   expect(a.cells).toBeGreaterThan(1000);
   expect(a.materials).toBeGreaterThanOrEqual(2);
   expect(a.compiled).toBeGreaterThanOrEqual(a.materials);
+  expect(a.failure).toBeNull();
+  // Off: out of the materials altogether; on: back in them.
   await press("sun:ao");
-  expect(await ao()).toMatchObject({ on: false, drawing: false });
+  expect(await ao()).toMatchObject({ on: false, drawing: false, materials: 0 });
   await press("sun:ao");
-  expect(await ao()).toMatchObject({ on: true, drawing: true });
+  a = await ao();
+  expect(a).toMatchObject({ on: true, drawing: true });
+  expect(a.materials).toBeGreaterThanOrEqual(2);
   const builds = a.builds;
   await press("show:wall");
   await expect.poll(async () => (await ao()).builds, { timeout: 30_000 }).toBeGreaterThan(builds);

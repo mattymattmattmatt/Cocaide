@@ -582,6 +582,7 @@ export class PhoneWalk {
     this.camera.updateMatrixWorld();
     this.fatEdges(w, h);
     renderer.render(scene, this.camera);
+    if (this.shade.check(renderer)) this.onSay?.("Soft shading couldn't run on this phone, so it's off");
   }
 
   /** For tests: where you stand (mm), which way you face, how you look and walk. */

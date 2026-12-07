@@ -75,6 +75,12 @@ export class VrAo {
   builds = 0;
   /** Shader programs built with the shading (for tests). */
   compiled = 0;
+  /**
+   * Why the shading couldn't run here (a GPU whose compiler refuses it), or null. Then it is taken off the materials
+   * for good on this page, so the model draws as it did: a material whose program fails isn't drawn at all, which
+   * would leave a house of edges.
+   */
+  failure: string | null = null;
   private uniforms = {
     aoField: { value: VrAo.empty() as THREE.Data3DTexture },
     aoToField: { value: new THREE.Matrix4() },
@@ -106,19 +112,24 @@ export class VrAo {
   /** Start: shade the materials and build the field for what is shown now. */
   start(): void {
     clearTimeout(this.timer);
-    this.patch();
+    if (this.failure) return;
+    if (this.on) this.patch();
     this.build();
   }
 
   /** What is shown changed: build again once it settles. */
   dirty(): void {
     clearTimeout(this.timer);
+    if (this.failure) return;
     this.timer = window.setTimeout(() => this.build(), WAIT);
   }
 
+  /** Off takes the shading out of the materials altogether (as they were); on puts it back. */
   setOn(on: boolean): void {
     this.on = on;
     this.uniforms.aoOn.value = on && this.field ? 1 : 0;
+    if (!on) this.unpatch();
+    else if (!this.failure && (this.field || this.building)) this.patch();
   }
 
   /** Each frame: where the field's frame is (the model mesh's world matrix), and the ground's height in it (null: none). */
@@ -126,7 +137,27 @@ export class VrAo {
     this.uniforms.aoToField.value.copy(fieldFrame).invert();
     this.uniforms.aoGround.value = ground ?? -1e9;
     // Materials made since (the model rebuilt in VR): shaded too.
-    if (this.materials().some((m) => SHADED.has(m.type) && !this.patched.some((p) => p.mat === m))) this.patch();
+    if (this.on && !this.failure && this.materials().some((m) => SHADED.has(m.type) && !this.patched.some((p) => p.mat === m))) this.patch();
+  }
+
+  /**
+   * After a frame: whether a shaded material's program failed to build or link here; if so the shading comes off (the
+   * model drawn plain again) and true is returned, once, with the reason in `failure`.
+   */
+  check(renderer: THREE.WebGLRenderer): boolean {
+    if (this.failure || !this.patched.length) return false;
+    type Diag = { runnable: boolean; programLog: string; vertexShader: { log: string }; fragmentShader: { log: string } };
+    for (const p of this.patched) {
+      const prog = (renderer.properties.get(p.mat) as { currentProgram?: { diagnostics?: Diag; cacheKey?: string } }).currentProgram;
+      const d = prog?.diagnostics;
+      if (!d || d.runnable || !prog?.cacheKey?.includes("vr-ao-1")) continue;
+      const log = [d.fragmentShader.log, d.vertexShader.log, d.programLog].map((t) => (t ?? "").trim()).find((t) => t) ?? "the shader didn't build";
+      this.failure = log.replace(/\s+/g, " ").slice(0, 240);
+      console.warn("Soft shading off: its shader failed here.", log);
+      this.stop();
+      return true;
+    }
+    return false;
   }
 
   stop(): void {
@@ -134,6 +165,15 @@ export class VrAo {
     this.job++;
     this.worker?.terminate();
     this.worker = null;
+    this.unpatch();
+    this.uniforms.aoField.value.dispose();
+    this.uniforms.aoField.value = VrAo.empty();
+    this.uniforms.aoOn.value = 0;
+    this.field = null;
+    this.building = false;
+  }
+
+  private unpatch(): void {
     for (const p of this.patched) {
       const m = p.mat as unknown as Record<string, unknown>;
       if (p.before === undefined) delete m.onBeforeCompile;
@@ -143,16 +183,11 @@ export class VrAo {
       p.mat.needsUpdate = true;
     }
     this.patched = [];
-    this.uniforms.aoField.value.dispose();
-    this.uniforms.aoField.value = VrAo.empty();
-    this.uniforms.aoOn.value = 0;
-    this.field = null;
-    this.building = false;
   }
 
   /** For tests: materials shaded, programs built with it, and whether it is drawing. */
   info() {
-    return { materials: this.patched.length, compiled: this.compiled, drawing: this.uniforms.aoOn.value === 1 };
+    return { materials: this.patched.length, compiled: this.compiled, drawing: this.uniforms.aoOn.value === 1, failure: this.failure };
   }
 
   private patch(): void {
