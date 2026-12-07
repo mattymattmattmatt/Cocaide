@@ -2685,6 +2685,7 @@ export function Viewport({
       scene,
       model,
       mesh: () => mesh,
+      edges: () => edgeLines,
       start: () => vrLive.current?.start ?? null,
       sun: () => ({ site: vrLive.current?.site ?? null, sun: vrLive.current?.sun ?? null }),
       onActive: (on) => (walkOn = on),

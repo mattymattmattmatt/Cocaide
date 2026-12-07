@@ -33,6 +33,8 @@ export function MobileWalk({ walk, project, photos, firstSay, onExit, onPhotos }
   const [mode, setModeState] = useState<LookMode>(walk.mode);
   const [ghost, setGhost] = useState(walk.ghost);
   const [shadows, setShadows] = useState(walk.shadows);
+  const [ao, setAo] = useState(walk.ao);
+  const [edges, setEdges] = useState(walk.edges);
   const [sunOpen, setSunOpen] = useState(false);
   const [when, setWhen] = useState<SunTime>(walk.when);
   const [toast, setToast] = useState<string | null>(firstSay ?? null);
@@ -56,8 +58,10 @@ export function MobileWalk({ walk, project, photos, firstSay, onExit, onPhotos }
     if (firstSay) say(firstSay);
     walk.onSay = say;
     walk.onMode = (m) => setModeState(m);
+    walk.onLook = () => setAo(walk.ao);
     return () => {
       walk.onSay = null;
+      walk.onLook = null;
       walk.onMode = null;
       clearTimeout(toastTimer.current);
     };
@@ -258,18 +262,20 @@ export function MobileWalk({ walk, project, photos, firstSay, onExit, onPhotos }
               Now
             </button>
           </div>
-          <label className="mw-sun-shadows">
-            <input
-              type="checkbox"
-              checked={shadows}
-              onChange={(e) => {
-                walk.setShadows(e.target.checked);
-                setShadows(e.target.checked);
-              }}
-              data-testid="walk-shadows"
-            />
-            Shadows
-          </label>
+          <div className="mw-look" role="group" aria-label="How it looks">
+            {(
+              [
+                ["shadows", "Shadows", shadows, (on: boolean) => (walk.setShadows(on), setShadows(on))],
+                ["ao", "Soft shading", ao, (on: boolean) => (walk.setAo(on), setAo(on))],
+                ["edges", "Edges", edges, (on: boolean) => (walk.setEdges(on), setEdges(on))],
+              ] as const
+            ).map(([k, label, on, set]) => (
+              <button type="button" key={k} className={on ? "on" : ""} aria-pressed={on} onClick={() => set(!on)} data-testid={`walk-${k}`}>
+                <span className="mw-look-dot" />
+                {label}
+              </button>
+            ))}
+          </div>
           {walk.siteGuessed && <p className="mw-sun-note">No site set, so this is a guess from the phone's clock. Set the site on a computer: Settings → VR.</p>}
         </div>
       )}

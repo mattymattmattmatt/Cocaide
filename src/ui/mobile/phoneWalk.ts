@@ -9,11 +9,25 @@
 // Settings > VR) with real shadows, and the shutter keeps what the screen
 // shows as a photo (src/ui/photos/store).
 //
+// Two touches keep it from looking flat: soft shading (screen-space ambient
+// occlusion: corners, the floor under furniture and where walls meet darken a
+// little, drawn at half the screen's resolution) and the model's edges in dark
+// lines, as VR draws them. Both can be switched off; if the phone can't keep up
+// (a frame slower than about 22 a second for a few seconds) the shading turns
+// itself off once and says so.
+//
 // The viewport hands over its renderer, scene and model (mm, Z up). While
 // walking, the rest of the scene is put away, a lawn and a sky go in, and the
 // walk draws every frame itself; everything comes back as it was on exit.
 
 import * as THREE from "three";
+import { EffectComposer } from "three/addons/postprocessing/EffectComposer.js";
+import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
+import { GTAOPass } from "three/addons/postprocessing/GTAOPass.js";
+import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
+import { LineSegments2 } from "three/addons/lines/LineSegments2.js";
+import { LineSegmentsGeometry } from "three/addons/lines/LineSegmentsGeometry.js";
+import { LineMaterial } from "three/addons/lines/LineMaterial.js";
 import type { VrSite, VrStart, VrSun } from "../../doc/vr";
 import { sunDirection, sunPosition, sunTimeText, type SunTime } from "../../geom/sun";
 import { lightFor, siteFor, startTime } from "../vr/vrSun";
@@ -26,6 +40,8 @@ export interface PhoneWalkHost {
   scene: THREE.Scene;
   model: THREE.Group;
   mesh(): THREE.Mesh | null;
+  /** The model's edge lines (drawn in the walk as VR draws them), if it has any. */
+  edges(): THREE.Object3D | null;
   start(): VrStart | null;
   sun(): { site: VrSite | null; sun: VrSun | null };
   /** Told when the walk starts and ends (the desktop frame stops drawing while it is on). */
@@ -41,6 +57,14 @@ const FALL_REACH = 8000;
 /** How close (mm) you come to a wall. */
 const BODY = 300;
 const rad = Math.PI / 180;
+/** Ambient occlusion's reach (mm): about a hand's span into a corner. */
+const AO_RADIUS = 900;
+/** A frame slower than this (s), on average for SLOW_FOR seconds, turns the soft shading off. */
+const SLOW_FRAME = 1 / 22;
+const SLOW_FOR = 3;
+/** The edges' width (CSS pixels): a phone's screen is dense, and a one-pixel line all but disappears on it. */
+const EDGE_WIDTH = 1.25;
+const LOOK_KEY = "cocaide.walk.look";
 
 export class PhoneWalk {
   active = false;
@@ -48,11 +72,16 @@ export class PhoneWalk {
   /** Walk through walls. */
   ghost = false;
   shadows = true;
+  /** Soft shading (ambient occlusion) and the model's edges. */
+  ao = true;
+  edges = true;
   site: VrSite = { latitude: 35, longitude: 0, utcOffset: 0, north: 90 };
   siteGuessed = true;
   when: SunTime = { year: 2026, month: 6, day: 21, minutes: 720 };
   /** Told what the walk has to say ("No motion sensor: drag to look around"). */
   onSay: ((text: string) => void) | null = null;
+  /** Told when the soft shading turns itself off. */
+  onLook: (() => void) | null = null;
   /** Told when the look mode changes by itself (no gyro found). */
   onMode: ((m: LookMode) => void) | null = null;
 
@@ -90,6 +119,18 @@ export class PhoneWalk {
   private ground: THREE.Mesh;
   private box = new THREE.Box3();
   private sunKey = "";
+  private composer: EffectComposer | null = null;
+  private gtao: GTAOPass | null = null;
+  private composerSize = "";
+  /** The frame time averaged (s), how long it has been slow, and whether the shading was turned off for it. */
+  private frameAvg = 0;
+  private slowFor = 0;
+  private aoDropped = false;
+  private warm = 0;
+  private edgesWas: { obj: THREE.Object3D; visible: boolean } | null = null;
+  /** The model's edges again as screen-width lines, built from its edge lines. */
+  private fat: { from: THREE.BufferAttribute; line: LineSegments2 } | null = null;
+  private fatMaterial = new LineMaterial({ color: 0x1f2937, linewidth: EDGE_WIDTH, worldUnits: false });
   private wake: { release(): Promise<void> } | null = null;
   private onOrient = (e: DeviceOrientationEvent) => {
     if (e.alpha === null && e.beta === null && e.gamma === null) return;
@@ -123,6 +164,22 @@ export class PhoneWalk {
     const mesh = this.host.mesh();
     this.modelKids = model.children.map((obj) => ({ obj, visible: obj.visible }));
     for (const { obj } of this.modelKids) if (obj !== mesh) obj.visible = false;
+    const edges = this.host.edges();
+    this.edgesWas = edges ? { obj: edges, visible: edges.visible } : null;
+    // How it looks, as last walked (soft shading and edges on the first time).
+    try {
+      const look = JSON.parse(localStorage.getItem(LOOK_KEY) ?? "{}") as { ao?: boolean; edges?: boolean };
+      this.ao = look.ao ?? true;
+      this.edges = look.edges ?? true;
+    } catch {
+      /* the defaults */
+    }
+    if (edges) edges.visible = false;
+    this.setEdges(this.edges);
+    this.aoDropped = false;
+    this.frameAvg = 0;
+    this.slowFor = 0;
+    this.warm = 0;
     this.ground.position.set(0, 0, this.box.isEmpty() ? -5 : this.box.min.z - 5);
     scene.add(this.lights, this.ground);
     this.background = scene.background;
@@ -187,6 +244,14 @@ export class PhoneWalk {
     scene.remove(this.lights, this.ground);
     for (const { obj, visible } of this.put) obj.visible = visible;
     for (const { obj, visible } of this.modelKids) obj.visible = visible;
+    if (this.edgesWas) this.edgesWas.obj.visible = this.edgesWas.visible;
+    this.edgesWas = null;
+    this.dropFat();
+    this.composer?.dispose();
+    this.gtao?.dispose();
+    this.composer = null;
+    this.gtao = null;
+    this.composerSize = "";
     this.put = [];
     this.modelKids = [];
     scene.background = this.background;
@@ -253,6 +318,64 @@ export class PhoneWalk {
     r.shadowMap.needsUpdate = true;
     this.sun.castShadow = on;
     this.refreshMaterials();
+  }
+
+  /** Soft shading (ambient occlusion) on or off; switched on by hand, it stays on however slow the phone is. */
+  setAo(on: boolean): void {
+    this.ao = on;
+    if (on) {
+      this.aoDropped = true;
+      this.slowFor = 0;
+    }
+    this.saveLook();
+  }
+
+  /** The model's edges drawn or not. */
+  setEdges(on: boolean): void {
+    this.edges = on;
+    if (this.fat) this.fat.line.visible = on;
+    this.saveLook();
+  }
+
+  /** The fat edges, (re)built when the model's edge lines change; sized for the screen. */
+  private fatEdges(w: number, h: number): void {
+    const thin = this.host.edges() as THREE.LineSegments | null;
+    const from = (thin?.geometry.getAttribute("position") as THREE.BufferAttribute | undefined) ?? null;
+    if (this.fat && this.fat.from !== from) this.dropFat();
+    if (!this.fat && thin && from && thin.parent) {
+      const g = new LineSegmentsGeometry().setPositions(from.array as Float32Array);
+      const line = new LineSegments2(g, this.fatMaterial);
+      // The occlusion pass leaves out lines by these flags (a fat line is a mesh of quads): it must not shade them.
+      (line as unknown as { isLine2: boolean }).isLine2 = true;
+      line.frustumCulled = false;
+      line.raycast = () => {};
+      line.name = "walk-edges";
+      const c = [thin.material].flat()[0] as THREE.LineBasicMaterial | undefined;
+      if (c?.color) this.fatMaterial.color.copy(c.color);
+      thin.parent.add(line);
+      thin.visible = false;
+      this.fat = { from, line };
+    }
+    if (this.fat) {
+      this.fat.line.visible = this.edges;
+      const pr = this.host.renderer.getPixelRatio();
+      this.fatMaterial.resolution.set(w * pr, h * pr);
+      this.fatMaterial.linewidth = EDGE_WIDTH * pr;
+    }
+  }
+  private dropFat(): void {
+    if (!this.fat) return;
+    this.fat.line.removeFromParent();
+    this.fat.line.geometry.dispose();
+    this.fat = null;
+  }
+
+  private saveLook(): void {
+    try {
+      localStorage.setItem(LOOK_KEY, JSON.stringify({ ao: this.ao, edges: this.edges }));
+    } catch {
+      /* not kept */
+    }
   }
 
   setTime(t: SunTime): void {
@@ -462,7 +585,70 @@ export class PhoneWalk {
       this.camera.updateProjectionMatrix();
     }
     this.camera.updateMatrixWorld();
-    renderer.render(scene, this.camera);
+    this.fatEdges(w, h);
+    if (this.ao && this.drawShaded(w, h)) {
+      /* drawn with soft shading */
+    } else renderer.render(scene, this.camera);
+    if (dtOverride === undefined) this.watchSpeed(dt);
+  }
+
+  /** The frame with ambient occlusion: the scene into a multisampled target, the occlusion at half size, out to the screen. */
+  private drawShaded(w: number, h: number): boolean {
+    const { renderer, scene } = this.host;
+    try {
+      if (!this.composer) {
+        const pr = Math.min(renderer.getPixelRatio(), 2);
+        const target = new THREE.WebGLRenderTarget(Math.round(w * pr), Math.round(h * pr), { type: THREE.HalfFloatType, samples: 4 });
+        this.composer = new EffectComposer(renderer, target);
+        this.composer.setPixelRatio(pr);
+        this.composer.addPass(new RenderPass(scene, this.camera));
+        this.gtao = new GTAOPass(scene, this.camera, Math.round(w * pr), Math.round(h * pr));
+        this.gtao.updateGtaoMaterial({ radius: AO_RADIUS, distanceExponent: 1.6, thickness: 1200, distanceFallOff: 1, scale: 1.6, samples: 16 });
+        this.gtao.updatePdMaterial({ lumaPhi: 10, depthPhi: 2, normalPhi: 3, radius: 8, rings: 2, samples: 12 });
+        this.gtao.blendIntensity = 1;
+        this.composer.addPass(this.gtao);
+        this.composer.addPass(new OutputPass());
+        this.composerSize = "";
+        this.clipBox();
+      }
+      const key = `${w}x${h}`;
+      if (key !== this.composerSize) {
+        this.composerSize = key;
+        this.composer.setSize(w, h);
+        // The occlusion is soft: half the resolution is plenty and a quarter of the work.
+        const pr = this.composer.renderTarget1.width / Math.max(1, w);
+        this.gtao!.setSize(Math.max(1, Math.round((w * pr) / 2)), Math.max(1, Math.round((h * pr) / 2)));
+      }
+      this.composer.render();
+      return true;
+    } catch {
+      // No float targets on this phone: plain drawing.
+      this.ao = false;
+      return false;
+    }
+  }
+
+  /** Occlusion only around the model (and the ground just under it): none far out on the lawn. */
+  private clipBox(): void {
+    if (!this.gtao || this.box.isEmpty()) return;
+    const b = this.box.clone().expandByScalar(AO_RADIUS * 2);
+    b.min.z = Math.min(b.min.z, this.ground.position.z - AO_RADIUS);
+    this.gtao.setSceneClipBox(b);
+  }
+
+  /** Slow frames for a while with the soft shading on: it goes off (once, unless switched back on by hand). */
+  private watchSpeed(dt: number): void {
+    this.warm += dt;
+    if (this.warm < 2 || dt <= 0) return;
+    this.frameAvg = this.frameAvg ? this.frameAvg * 0.9 + dt * 0.1 : dt;
+    if (!this.ao || this.aoDropped) return;
+    this.slowFor = this.frameAvg > SLOW_FRAME ? this.slowFor + dt : 0;
+    if (this.slowFor > SLOW_FOR) {
+      this.aoDropped = true;
+      this.ao = false;
+      this.onLook?.();
+      this.onSay?.("Soft shading off to keep it smooth (Sun → Soft shading turns it back on)");
+    }
   }
 
   /** For tests: where you stand (mm), which way you face, how you look and walk. */
@@ -473,6 +659,10 @@ export class PhoneWalk {
       mode: this.mode,
       ghost: this.ghost,
       shadows: this.shadows,
+      ao: this.ao,
+      aoDrawn: this.ao && !!this.composer,
+      edges: this.edges,
+      edgesShown: !!this.fat?.line.visible,
       feet: this.feet.toArray().map((v) => Math.round(v)),
       eye: Math.round(this.camera.position.z - this.feet.z),
       heading: Math.round(((this.heading % 360) + 540) % 360) - 180,

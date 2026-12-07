@@ -23,7 +23,12 @@ async function openPhoneApp(page: Page, doc: object = DOC) {
   await page.goto("/?e2e");
   await page.evaluate(() => localStorage.clear());
   const text = JSON.stringify(doc);
-  await page.evaluate((text) => localStorage.setItem("cocaide.document.v1", JSON.stringify({ text, savedText: text })), text);
+  await page.evaluate((text) => {
+    localStorage.setItem("cocaide.document.v1", JSON.stringify({ text, savedText: text }));
+    // The walk's soft shading off: this browser draws in software, and frames that slow would shorten every walk timed
+    // here. The look test turns it on.
+    localStorage.setItem("cocaide.walk.look", JSON.stringify({ ao: false, edges: true }));
+  }, text);
   await page.goto("/?e2e");
   await expect(page.getByTestId("mobile-viewer")).toBeVisible({ timeout: 60_000 });
   await expect(page.locator(".mv-status")).toHaveCount(0, { timeout: 60_000 });
@@ -258,8 +263,22 @@ test.describe("walking through it on a phone", () => {
     await page.getByTestId("walk-time").fill("720");
     await expect.poll(async () => (await ws()).sun.when).toBe("21 Dec 12:00");
     expect((await ws()).sun.elevation).toBeGreaterThan(70);
-    await page.getByTestId("walk-shadows").uncheck();
+    await page.getByTestId("walk-shadows").click();
+    await expect(page.getByTestId("walk-shadows")).toHaveAttribute("aria-pressed", "false");
     await expect.poll(async () => (await ws()).sun.shadowMap).toBe(false);
+    // Edges (as VR draws them, but screen-width lines) and the soft shading (off for this browser, above): each switches.
+    type Look = { ao: boolean; aoDrawn: boolean; edges: boolean; edgesShown: boolean };
+    const look = () => page.evaluate("window.__cocaideViewport.walkState()") as Promise<Look>;
+    expect(await look()).toMatchObject({ ao: false, aoDrawn: false, edges: true, edgesShown: true });
+    await page.getByTestId("walk-ao").click();
+    await expect(page.getByTestId("walk-ao")).toHaveAttribute("aria-pressed", "true");
+    await expect.poll(async () => (await look()).aoDrawn).toBe(true);
+    await page.getByTestId("walk-ao").click();
+    await expect.poll(async () => (await look()).ao).toBe(false);
+    await page.getByTestId("walk-edges").click();
+    await expect.poll(async () => (await look()).edgesShown).toBe(false);
+    await page.getByTestId("walk-edges").click();
+    await expect.poll(async () => (await look()).edgesShown).toBe(true);
     await page.getByTestId("walk-sun").tap();
 
     // The shutter: a photo of what the screen shows, kept; the thumbnail beside it opens the photos.
