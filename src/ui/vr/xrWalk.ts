@@ -50,6 +50,7 @@ import type { FaceInfo } from "../../kernel/topology";
 import { FOCAL_MAX, FOCAL_MIN, LENSES, LEVEL_WORDS, lensText, SHAPES, VrCamera, type Level, type Shape } from "./vrCamera";
 import { pixelsToJpeg, savePhoto } from "../photos/store";
 import { VrAo, type AoSource } from "./vrAo";
+import { SolidSurfaces } from "./solidSurfaces";
 
 const LOOK_KEY = "cocaide.vr.look";
 
@@ -143,6 +144,8 @@ interface Controller {
   arc: THREE.Line;
   hand: "left" | "right";
   hint?: THREE.Sprite;
+  /** The hand's own little model (hidden while it holds the camera). */
+  knob?: THREE.Mesh;
 }
 interface Measure {
   a: Vec3;
@@ -249,6 +252,8 @@ export class XrWalk {
     () => this.aoSources(),
     () => this.aoMaterials(),
   );
+  /** The model's surfaces drawn whatever the desktop's display style (a lines style would leave only edges). */
+  private solid = new SolidSurfaces();
   /** The lawn's height in the model's frame (mm): the ground the soft shading darkens towards. */
   private aoGround = 0;
   /** Playing the day: sun minutes per real second (0: still). */
@@ -358,6 +363,8 @@ export class XrWalk {
     }
     this.zup.add(model);
     model.visible = true;
+    // Held before VR draws its copy, so the way out gives the desktop its own visibility back.
+    this.solid.hold(this.host.mesh(), false);
     this.buildDraw();
     // Standing inside the model, a mesh's bounding sphere can miss you (and the whole house be culled when you
     // look up): nothing in the model is culled while you are in it; the scene is small enough not to need it.
@@ -437,11 +444,13 @@ export class XrWalk {
     }
     this.controllers = [];
     this.cam.dispose();
-    this.ao.stop();
     if (this.tool === "camera") this.tool = "teleport";
     this.clearNotes();
     this.hide(null);
     this.dropDraw();
+    // After what could ask for another build (showing everything again).
+    this.ao.stop();
+    this.solid.release();
     this.rays = null;
     this.stopSun();
     scene.add(model);
@@ -517,7 +526,7 @@ export class XrWalk {
       const knob = new THREE.Mesh(new THREE.ConeGeometry(0.015, 0.06, 12).rotateX(-Math.PI / 2), new THREE.MeshLambertMaterial({ color: 0x2a2d33 }));
       grip.add(ray, knob);
       scene.add(grip, arc);
-      const c: Controller = { grip, ray, arc, hand: i === 0 ? "left" : "right" };
+      const c: Controller = { grip, ray, arc, knob, hand: i === 0 ? "left" : "right" };
       grip.addEventListener("connected", (e) => {
         const h = (e as unknown as { data: XRInputSource }).data.handedness;
         if (h === "left" || h === "right") c.hand = h;
@@ -1797,10 +1806,10 @@ export class XrWalk {
         ...(["free", "level", "upright"] as Level[]).map((l, i) => b(`camera:level:${l}`, LEVEL_WORDS[l], 0.035 + i * 0.315, 0.4, 0.3, c.level === l)),
         b("camera:notes", c.notes ? "Pins and measures: in the photo" : "Pins and measures: left out", 0.035, 0.53, 0.455, c.notes),
         b("camera:grid", c.grid ? "Grid on the screen: on" : "Grid on the screen: off", 0.51, 0.53, 0.455, c.grid),
-        b("sun", `Sun · ${sunTimeText(this.when).split(" ").pop()}`, x(0), 0.66, w, this.playing !== 0),
-        b("roof", this.roofOff ? "Cut above: on" : "Cut above: off", x(1), 0.66, w, this.roofOff),
-        b("camera:back", "Done", x(2), 0.66, w, true),
-        b("exit", "Leave VR", x(3), 0.66, w),
+        b("camera:menu", "◀ Menu", x(0), 0.66, w),
+        b("sun", `Sun · ${sunTimeText(this.when).split(" ").pop()}`, x(1), 0.66, w, this.playing !== 0),
+        b("camera:away", "Put camera away", x(2), 0.66, w),
+        b("camera:back", "Done", x(3), 0.66, w, true),
       ];
       this.menu.lines = [
         `${this.photosTaken} photo${this.photosTaken === 1 ? "" : "s"} this visit · right trigger takes one · right stick up and down zooms (${FOCAL_MIN}–${FOCAL_MAX} mm)`,
@@ -1909,6 +1918,14 @@ export class XrWalk {
       this.toggleMenu();
       this.say("Right trigger: take a photo");
       return;
+    } else if (id === "camera:menu") {
+      // The whole menu (the camera stays in hand until another tool is picked).
+      this.page = "main";
+    } else if (id === "camera:away") {
+      this.tool = "teleport";
+      this.page = "main";
+      this.holdCamera();
+      this.say("Camera put away");
     } else if (id.startsWith("camera:")) {
       this.cameraPick(id.slice(7));
     } else if (id.startsWith("tag:")) {
@@ -1995,6 +2012,7 @@ export class XrWalk {
     const r = this.controller("right");
     if (!r || this.cam.busy || !this.session) return null;
     this.cam.busy = true;
+    this.cam.scale = this.dollhouse || this.inspecting ? this.heldPose().scale : 1;
     this.cam.aim(r.grip);
     this.cam.flash();
     this.pulse("right", 0.8, 60);
@@ -2233,6 +2251,7 @@ export class XrWalk {
       this.markShadows(this.host.model);
       this.ao.dirty();
     } else if (this.draw?.from.visible) this.draw.from.visible = false;
+    this.solid.hold(m, !this.draw);
     // Holding a part: it goes in front of you once the headset knows where you are.
     if (this.inspecting && this.needsPlace && this.head().lengthSq() > 0.01) {
       this.needsPlace = false;
@@ -2389,7 +2408,10 @@ export class XrWalk {
     this.pointer.visible = false;
     this.menuDot.visible = false;
     if (r) {
-      const tooled = !this.menuOpen && this.tool !== "teleport";
+      // The camera aims by itself: no ray, no ball where it lands, and the hand's own model put away for it.
+      const holding = this.tool === "camera";
+      const tooled = !this.menuOpen && this.tool !== "teleport" && !holding;
+      if (r.knob) r.knob.visible = !holding;
       let len = this.menuOpen ? 2 : 0.6;
       // On the menu: the ray stops at the panel and is drawn over it, a ball where it lands (lit over a button), as
       // menus in VR games do; else drawn among the model as usual.
@@ -2416,7 +2438,7 @@ export class XrWalk {
         }
       }
       r.ray.scale.z = len;
-      r.ray.visible = this.tool !== "camera" || this.menuOpen;
+      r.ray.visible = !holding || this.menuOpen;
       if (this.tool === "measure" && !this.menuOpen && this.measureMode === "points") this.liveMeasure(r);
       if (this.tool === "measure" && !this.menuOpen && this.measureMode === "faces") this.hoverFace(r);
       else this.clearFaceHover();
@@ -2443,6 +2465,7 @@ export class XrWalk {
     // The camera's screen: what its lens sees now.
     if (this.tool === "camera" && r) {
       if (this.cam.device.parent !== r.grip) this.holdCamera();
+      this.cam.scale = this.dollhouse || this.inspecting ? this.heldPose().scale : 1;
       this.cam.aim(r.grip);
       this.cam.drawPreview(this.host.renderer, this.host.scene, this.photoHides(), this.photosTaken);
     }

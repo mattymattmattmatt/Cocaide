@@ -25,9 +25,6 @@ async function openPhoneApp(page: Page, doc: object = DOC) {
   const text = JSON.stringify(doc);
   await page.evaluate((text) => {
     localStorage.setItem("cocaide.document.v1", JSON.stringify({ text, savedText: text }));
-    // The walk's soft shading off: this browser draws in software, and frames that slow would shorten every walk timed
-    // here. The look test turns it on.
-    localStorage.setItem("cocaide.walk.look", JSON.stringify({ ao: false, edges: true }));
   }, text);
   await page.goto("/?e2e");
   await expect(page.getByTestId("mobile-viewer")).toBeVisible({ timeout: 60_000 });
@@ -266,15 +263,18 @@ test.describe("walking through it on a phone", () => {
     await page.getByTestId("walk-shadows").click();
     await expect(page.getByTestId("walk-shadows")).toHaveAttribute("aria-pressed", "false");
     await expect.poll(async () => (await ws()).sun.shadowMap).toBe(false);
-    // Edges (as VR draws them, but screen-width lines) and the soft shading (off for this browser, above): each switches.
-    type Look = { ao: boolean; aoDrawn: boolean; edges: boolean; edgesShown: boolean };
+    // Edges (as VR draws them, but screen-width lines) and the soft shading (VR's baked field, on at first): each switches.
+    type Look = { ao: boolean; aoDrawn: boolean; aoMaterials: number; edges: boolean; edgesShown: boolean };
     const look = () => page.evaluate("window.__cocaideViewport.walkState()") as Promise<Look>;
-    expect(await look()).toMatchObject({ ao: false, aoDrawn: false, edges: true, edgesShown: true });
+    await expect.poll(async () => (await look()).aoDrawn, { timeout: 20_000 }).toBe(true);
+    expect(await look()).toMatchObject({ ao: true, edges: true, edgesShown: true });
+    expect((await look()).aoMaterials).toBeGreaterThanOrEqual(2);
     await page.getByTestId("walk-ao").click();
-    await expect(page.getByTestId("walk-ao")).toHaveAttribute("aria-pressed", "true");
+    await expect(page.getByTestId("walk-ao")).toHaveAttribute("aria-pressed", "false");
+    await expect.poll(async () => (await look()).aoDrawn).toBe(false);
+    expect((await look()).ao).toBe(false);
+    await page.getByTestId("walk-ao").click();
     await expect.poll(async () => (await look()).aoDrawn).toBe(true);
-    await page.getByTestId("walk-ao").click();
-    await expect.poll(async () => (await look()).ao).toBe(false);
     await page.getByTestId("walk-edges").click();
     await expect.poll(async () => (await look()).edgesShown).toBe(false);
     await page.getByTestId("walk-edges").click();

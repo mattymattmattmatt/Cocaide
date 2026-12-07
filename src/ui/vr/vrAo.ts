@@ -1,4 +1,4 @@
-// VR's soft shading: the occlusion field (src/geom/aoField.ts) worked out in a worker from what VR shows of the model
+// Soft shading for VR and the phone walk: the occlusion field (src/geom/aoField.ts) worked out in a worker from what VR shows of the model
 // (faces hidden left out, moved furniture where it was put), uploaded as a 3D texture, and read by the model's and
 // the lawn's materials for each pixel. The shading darkens the sky's light fully and the sun's partly, so a corner in
 // the sun still shows. Built again a moment after what is shown changes (the roof off, a sofa carried); until then

@@ -26,6 +26,8 @@ export type Level = "free" | "level" | "upright";
 export const LEVEL_WORDS: Record<Level, string> = { free: "Free", level: "Level horizon", upright: "Upright walls" };
 
 const rad = Math.PI / 180;
+/** The camera's size against life. */
+const SIZE = 1.6;
 
 /** The vertical field of view (degrees) of a full-frame lens of `focal` mm on a frame of this shape: the frame's long side spans the sensor's 36 mm. */
 export function lensFov(focal: number, shape: Shape): number {
@@ -109,6 +111,9 @@ export class VrCamera {
   private audio: AudioContext | null = null;
   /** A photo is being drawn and saved. */
   busy = false;
+  /** How big the model is shown against life (1 walking; ~1/15 as a dollhouse): the lens's near clip shrinks with it. */
+  scale = 1;
+  private glass: THREE.Mesh;
 
   constructor() {
     const dark = new THREE.MeshLambertMaterial({ color: 0x23262d });
@@ -120,6 +125,7 @@ export class VrCamera {
     const glass = new THREE.Mesh(new THREE.CircleGeometry(0.017, 28), new THREE.MeshBasicMaterial({ color: 0x0d2a3a }));
     glass.rotation.y = Math.PI;
     glass.position.set(-0.008, 0, -0.0552);
+    this.glass = glass;
     const shutter = new THREE.Mesh(new THREE.CylinderGeometry(0.007, 0.007, 0.006, 20), new THREE.MeshLambertMaterial({ color: 0xc23b3b }));
     shutter.position.set(0.04, 0.038, -0.002);
     // The screen on a hinge at the body's top back edge, tilted up towards your eyes.
@@ -146,8 +152,9 @@ export class VrCamera {
     this.hinge.rotation.x = -0.55;
     this.hinge.add(this.screen, this.label);
     this.device.add(body, grip, barrel, glass, shutter, this.hinge);
-    // Held above the controller, as you would hold a small camera in front of you.
-    this.device.position.set(0, 0.03, -0.02);
+    // Held above the controller, as you would hold a camera in front of you; a bit bigger than life, so the screen reads.
+    this.device.scale.setScalar(SIZE);
+    this.device.position.set(0, 0.048, -0.03);
     this.device.name = "vr-camera";
     this.fitScreen();
   }
@@ -176,14 +183,17 @@ export class VrCamera {
   aim(grip: THREE.Object3D): void {
     grip.updateWorldMatrix(true, false);
     const m = grip.matrixWorld;
-    const pos = new THREE.Vector3().setFromMatrixPosition(m);
     const fwd = new THREE.Vector3(0, 0, -1).transformDirection(m);
-    pos.addScaledVector(fwd, 0.06).add(new THREE.Vector3(0, 0.03, 0).transformDirection(m).multiplyScalar(1));
+    // From the lens glass itself (the device in the hand, or where it would be), so a small model lines up with it.
+    this.device.updateMatrix();
+    const pos = this.glass.position.clone().applyMatrix4(this.device.matrix).applyMatrix4(m);
     const { w, h } = SHAPES[this.shape];
     const lens = this.lens;
     lens.aspect = w / h;
     lens.fov = lensFov(this.focal, this.shape);
     lens.position.copy(pos);
+    lens.near = Math.max(0.002, Math.min(0.05, 0.05 * this.scale));
+    lens.far = lens.near * 40000;
     lens.clearViewOffset();
     const pitch = Math.asin(Math.max(-1, Math.min(1, fwd.y))) / rad;
     if (this.level === "free" || Math.abs(pitch) > 85) lens.quaternion.setFromRotationMatrix(new THREE.Matrix4().extractRotation(m));
@@ -192,10 +202,14 @@ export class VrCamera {
       lens.lookAt(pos.clone().add(fwd));
     } else {
       // Upright: level, looking the way the device does across the floor, the frame shifted up or down to where it points.
+      // Pointed further up or down than the frame can shift (looking down into a dollhouse), it tilts the rest.
       const flat = new THREE.Vector3(fwd.x, 0, fwd.z).normalize();
-      lens.up.set(0, 1, 0);
-      lens.lookAt(pos.clone().add(flat));
       const s = uprightShift(pitch, lens.fov);
+      const raw = Math.tan(pitch * rad) / Math.tan((lens.fov / 2) * rad);
+      const tilt = Math.abs(raw) > 1 ? (pitch - Math.sign(raw) * (lens.fov / 2)) * rad : 0;
+      const dir = flat.clone().multiplyScalar(Math.cos(tilt)).add(new THREE.Vector3(0, Math.sin(tilt), 0));
+      lens.up.set(0, 1, 0);
+      lens.lookAt(pos.clone().add(dir));
       const W = 1000 * lens.aspect;
       const H = 1000;
       lens.setViewOffset(W, H, 0, (-s * H) / 2, W, H);

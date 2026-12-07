@@ -887,6 +887,19 @@ test("the camera in VR: held in the right hand, its lens level or upright, zoome
   // Another tool puts the camera away.
   await press("tool:teleport");
   await expect.poll(async () => (await cam()).held).toBe(false);
+  // From the camera's page, back to the main menu with the camera still in hand; "Put camera away" from its page.
+  await press("tool:camera");
+  await expect.poll(async () => (await cam()).held).toBe(true);
+  await press("camera:menu");
+  s = await st();
+  expect(s).toMatchObject({ tool: "camera", page: "main" });
+  expect(s.camera.held).toBe(true);
+  await press("tool:camera");
+  expect((await st()).page).toBe("camera");
+  await press("camera:away");
+  s = await st();
+  expect(s).toMatchObject({ tool: "teleport", page: "main" });
+  expect(s.camera.held).toBe(false);
 
   // At the desk: Photos (2) in the view's bar opens the gallery; one opens full size; deleted (asked twice).
   await page.evaluate("window.__cocaideViewport.exitVr()");

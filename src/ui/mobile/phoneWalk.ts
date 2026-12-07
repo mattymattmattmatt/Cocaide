@@ -9,22 +9,18 @@
 // Settings > VR) with real shadows, and the shutter keeps what the screen
 // shows as a photo (src/ui/photos/store).
 //
-// Two touches keep it from looking flat: soft shading (screen-space ambient
-// occlusion: corners, the floor under furniture and where walls meet darken a
-// little, drawn at half the screen's resolution) and the model's edges in dark
-// lines, as VR draws them. Both can be switched off; if the phone can't keep up
-// (a frame slower than about 22 a second for a few seconds) the shading turns
-// itself off once and says so.
+// Two touches keep it from looking flat: soft shading (corners, the floor under
+// furniture and where walls meet darken a little) and the model's edges in dark
+// lines, as VR draws them. The shading is VR's (src/ui/vr/vrAo.ts): worked out
+// once from the model in a worker and read by the materials as they draw, so it
+// costs a phone next to nothing per frame (no screen pass). Both can be
+// switched off.
 //
 // The viewport hands over its renderer, scene and model (mm, Z up). While
 // walking, the rest of the scene is put away, a lawn and a sky go in, and the
 // walk draws every frame itself; everything comes back as it was on exit.
 
 import * as THREE from "three";
-import { EffectComposer } from "three/addons/postprocessing/EffectComposer.js";
-import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
-import { GTAOPass } from "three/addons/postprocessing/GTAOPass.js";
-import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
 import { LineSegments2 } from "three/addons/lines/LineSegments2.js";
 import { LineSegmentsGeometry } from "three/addons/lines/LineSegmentsGeometry.js";
 import { LineMaterial } from "three/addons/lines/LineMaterial.js";
@@ -32,6 +28,8 @@ import type { VrSite, VrStart, VrSun } from "../../doc/vr";
 import { sunDirection, sunPosition, sunTimeText, type SunTime } from "../../geom/sun";
 import { lightFor, siteFor, startTime } from "../vr/vrSun";
 import { RayIndex } from "../vr/rayIndex";
+import { SolidSurfaces } from "../vr/solidSurfaces";
+import { VrAo } from "../vr/vrAo";
 import { defaultStart } from "../vr/xrWalk";
 import { aheadOf, deviceQuaternion, headingOf, headingQuaternion, slide, walkSpeed } from "./walkMath";
 
@@ -57,11 +55,6 @@ const FALL_REACH = 8000;
 /** How close (mm) you come to a wall. */
 const BODY = 300;
 const rad = Math.PI / 180;
-/** Ambient occlusion's reach (mm): about a hand's span into a corner. */
-const AO_RADIUS = 900;
-/** A frame slower than this (s), on average for SLOW_FOR seconds, turns the soft shading off. */
-const SLOW_FRAME = 1 / 22;
-const SLOW_FOR = 3;
 /** The edges' width (CSS pixels): a phone's screen is dense, and a one-pixel line all but disappears on it. */
 const EDGE_WIDTH = 1.25;
 const LOOK_KEY = "cocaide.walk.look";
@@ -80,8 +73,6 @@ export class PhoneWalk {
   when: SunTime = { year: 2026, month: 6, day: 21, minutes: 720 };
   /** Told what the walk has to say ("No motion sensor: drag to look around"). */
   onSay: ((text: string) => void) | null = null;
-  /** Told when the soft shading turns itself off. */
-  onLook: (() => void) | null = null;
   /** Told when the look mode changes by itself (no gyro found). */
   onMode: ((m: LookMode) => void) | null = null;
 
@@ -119,14 +110,18 @@ export class PhoneWalk {
   private ground: THREE.Mesh;
   private box = new THREE.Box3();
   private sunKey = "";
-  private composer: EffectComposer | null = null;
-  private gtao: GTAOPass | null = null;
-  private composerSize = "";
-  /** The frame time averaged (s), how long it has been slow, and whether the shading was turned off for it. */
-  private frameAvg = 0;
-  private slowFor = 0;
-  private aoDropped = false;
-  private warm = 0;
+  /** The soft shading, from the model's mesh as it is shown; and the geometry it was built from. */
+  private shade = new VrAo(
+    () => {
+      const g = this.host.mesh()?.geometry;
+      const pos = g?.getAttribute("position");
+      return pos ? [{ pos: pos.array, index: g!.index?.array ?? null }] : [];
+    },
+    () => [this.host.mesh()?.material ?? [], this.ground.material].flat() as THREE.Material[],
+  );
+  private shadeFrom: THREE.BufferGeometry | null = null;
+  /** The model's faces drawn solid whatever the desk's display style (lines only, wireframe). */
+  private solid = new SolidSurfaces();
   private edgesWas: { obj: THREE.Object3D; visible: boolean } | null = null;
   /** The model's edges again as screen-width lines, built from its edge lines. */
   private fat: { from: THREE.BufferAttribute; line: LineSegments2 } | null = null;
@@ -176,10 +171,6 @@ export class PhoneWalk {
     }
     if (edges) edges.visible = false;
     this.setEdges(this.edges);
-    this.aoDropped = false;
-    this.frameAvg = 0;
-    this.slowFor = 0;
-    this.warm = 0;
     this.ground.position.set(0, 0, this.box.isEmpty() ? -5 : this.box.min.z - 5);
     scene.add(this.lights, this.ground);
     this.background = scene.background;
@@ -187,7 +178,11 @@ export class PhoneWalk {
     this.clipWas = renderer.clippingPlanes;
     renderer.clippingPlanes = [];
     this.shadowWas = { enabled: renderer.shadowMap.enabled, auto: renderer.shadowMap.autoUpdate, type: renderer.shadowMap.type };
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.shadowMap.type = THREE.PCFShadowMap;
+    this.solid.hold(mesh);
+    this.shade.setOn(this.ao);
+    this.shadeFrom = mesh?.geometry ?? null;
+    this.shade.start();
     // The sun: the document's site and date (as VR does), else a guess from the clock and now.
     const doc = this.host.sun();
     const offset = -new Date().getTimezoneOffset() / 60;
@@ -247,11 +242,9 @@ export class PhoneWalk {
     if (this.edgesWas) this.edgesWas.obj.visible = this.edgesWas.visible;
     this.edgesWas = null;
     this.dropFat();
-    this.composer?.dispose();
-    this.gtao?.dispose();
-    this.composer = null;
-    this.gtao = null;
-    this.composerSize = "";
+    this.shade.stop();
+    this.shadeFrom = null;
+    this.solid.release();
     this.put = [];
     this.modelKids = [];
     scene.background = this.background;
@@ -320,13 +313,10 @@ export class PhoneWalk {
     this.refreshMaterials();
   }
 
-  /** Soft shading (ambient occlusion) on or off; switched on by hand, it stays on however slow the phone is. */
+  /** Soft shading (ambient occlusion) on or off. */
   setAo(on: boolean): void {
     this.ao = on;
-    if (on) {
-      this.aoDropped = true;
-      this.slowFor = 0;
-    }
+    this.shade.setOn(on);
     this.saveLook();
   }
 
@@ -345,8 +335,6 @@ export class PhoneWalk {
     if (!this.fat && thin && from && thin.parent) {
       const g = new LineSegmentsGeometry().setPositions(from.array as Float32Array);
       const line = new LineSegments2(g, this.fatMaterial);
-      // The occlusion pass leaves out lines by these flags (a fat line is a mesh of quads): it must not shade them.
-      (line as unknown as { isLine2: boolean }).isLine2 = true;
       line.frustumCulled = false;
       line.raycast = () => {};
       line.name = "walk-edges";
@@ -566,6 +554,13 @@ export class PhoneWalk {
     const { renderer, scene } = this.host;
     const mesh = this.host.mesh();
     this.mark(mesh);
+    this.solid.hold(mesh);
+    // The model rebuilt while walking: the shading worked out again for it.
+    if (mesh && mesh.geometry !== this.shadeFrom) {
+      this.shadeFrom = mesh.geometry;
+      this.shade.dirty();
+    }
+    if (mesh) this.shade.update(mesh.matrixWorld, this.ground.position.z + 5);
     this.updateSun();
     const q = this.lookQuaternion();
     // Walking: easing up while the finger is held, easing off when it lets go.
@@ -586,69 +581,7 @@ export class PhoneWalk {
     }
     this.camera.updateMatrixWorld();
     this.fatEdges(w, h);
-    if (this.ao && this.drawShaded(w, h)) {
-      /* drawn with soft shading */
-    } else renderer.render(scene, this.camera);
-    if (dtOverride === undefined) this.watchSpeed(dt);
-  }
-
-  /** The frame with ambient occlusion: the scene into a multisampled target, the occlusion at half size, out to the screen. */
-  private drawShaded(w: number, h: number): boolean {
-    const { renderer, scene } = this.host;
-    try {
-      if (!this.composer) {
-        const pr = Math.min(renderer.getPixelRatio(), 2);
-        const target = new THREE.WebGLRenderTarget(Math.round(w * pr), Math.round(h * pr), { type: THREE.HalfFloatType, samples: 4 });
-        this.composer = new EffectComposer(renderer, target);
-        this.composer.setPixelRatio(pr);
-        this.composer.addPass(new RenderPass(scene, this.camera));
-        this.gtao = new GTAOPass(scene, this.camera, Math.round(w * pr), Math.round(h * pr));
-        this.gtao.updateGtaoMaterial({ radius: AO_RADIUS, distanceExponent: 1.6, thickness: 1200, distanceFallOff: 1, scale: 1.6, samples: 16 });
-        this.gtao.updatePdMaterial({ lumaPhi: 10, depthPhi: 2, normalPhi: 3, radius: 8, rings: 2, samples: 12 });
-        this.gtao.blendIntensity = 1;
-        this.composer.addPass(this.gtao);
-        this.composer.addPass(new OutputPass());
-        this.composerSize = "";
-        this.clipBox();
-      }
-      const key = `${w}x${h}`;
-      if (key !== this.composerSize) {
-        this.composerSize = key;
-        this.composer.setSize(w, h);
-        // The occlusion is soft: half the resolution is plenty and a quarter of the work.
-        const pr = this.composer.renderTarget1.width / Math.max(1, w);
-        this.gtao!.setSize(Math.max(1, Math.round((w * pr) / 2)), Math.max(1, Math.round((h * pr) / 2)));
-      }
-      this.composer.render();
-      return true;
-    } catch {
-      // No float targets on this phone: plain drawing.
-      this.ao = false;
-      return false;
-    }
-  }
-
-  /** Occlusion only around the model (and the ground just under it): none far out on the lawn. */
-  private clipBox(): void {
-    if (!this.gtao || this.box.isEmpty()) return;
-    const b = this.box.clone().expandByScalar(AO_RADIUS * 2);
-    b.min.z = Math.min(b.min.z, this.ground.position.z - AO_RADIUS);
-    this.gtao.setSceneClipBox(b);
-  }
-
-  /** Slow frames for a while with the soft shading on: it goes off (once, unless switched back on by hand). */
-  private watchSpeed(dt: number): void {
-    this.warm += dt;
-    if (this.warm < 2 || dt <= 0) return;
-    this.frameAvg = this.frameAvg ? this.frameAvg * 0.9 + dt * 0.1 : dt;
-    if (!this.ao || this.aoDropped) return;
-    this.slowFor = this.frameAvg > SLOW_FRAME ? this.slowFor + dt : 0;
-    if (this.slowFor > SLOW_FOR) {
-      this.aoDropped = true;
-      this.ao = false;
-      this.onLook?.();
-      this.onSay?.("Soft shading off to keep it smooth (Sun → Soft shading turns it back on)");
-    }
+    renderer.render(scene, this.camera);
   }
 
   /** For tests: where you stand (mm), which way you face, how you look and walk. */
@@ -660,7 +593,8 @@ export class PhoneWalk {
       ghost: this.ghost,
       shadows: this.shadows,
       ao: this.ao,
-      aoDrawn: this.ao && !!this.composer,
+      aoDrawn: this.shade.info().drawing,
+      aoMaterials: this.shade.info().materials,
       edges: this.edges,
       edgesShown: !!this.fat?.line.visible,
       feet: this.feet.toArray().map((v) => Math.round(v)),

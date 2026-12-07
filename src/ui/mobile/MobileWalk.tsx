@@ -58,10 +58,8 @@ export function MobileWalk({ walk, project, photos, firstSay, onExit, onPhotos }
     if (firstSay) say(firstSay);
     walk.onSay = say;
     walk.onMode = (m) => setModeState(m);
-    walk.onLook = () => setAo(walk.ao);
     return () => {
       walk.onSay = null;
-      walk.onLook = null;
       walk.onMode = null;
       clearTimeout(toastTimer.current);
     };
