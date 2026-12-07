@@ -49,6 +49,9 @@ import { closestOnTriangle, meshClosest, primitives } from "../evaluate/meshDist
 import type { FaceInfo } from "../../kernel/topology";
 import { FOCAL_MAX, FOCAL_MIN, LENSES, LEVEL_WORDS, lensText, SHAPES, VrCamera, type Level, type Shape } from "./vrCamera";
 import { pixelsToJpeg, savePhoto } from "../photos/store";
+import { VrAo, type AoSource } from "./vrAo";
+
+const LOOK_KEY = "cocaide.vr.look";
 
 export interface XrHost {
   renderer: THREE.WebGLRenderer;
@@ -241,6 +244,13 @@ export class XrWalk {
   private siteGuessed = true;
   private when: SunTime = { year: 2026, month: 6, day: 21, minutes: 720 };
   private shadows = true;
+  /** Soft shading: an occlusion field from what is shown, read by the materials (src/ui/vr/vrAo.ts). */
+  private ao = new VrAo(
+    () => this.aoSources(),
+    () => this.aoMaterials(),
+  );
+  /** The lawn's height in the model's frame (mm): the ground the soft shading darkens towards. */
+  private aoGround = 0;
   /** Playing the day: sun minutes per real second (0: still). */
   private playing = 0;
   /** The model's box when VR started (mm, model axes): what the sun's shadows have to cover. */
@@ -375,6 +385,16 @@ export class XrWalk {
       if (it) this.place(it, m.move, m.turn ?? 0, { move: m.move, turn: m.turn ?? 0 }, m.centre);
     }
     this.applyHidden();
+    // Soft shading, as last chosen (on the first time).
+    this.aoGround = box.isEmpty() ? -5 : box.min.z - 5;
+    let lookAo = true;
+    try {
+      lookAo = (JSON.parse(localStorage.getItem(LOOK_KEY) ?? "{}") as { ao?: boolean }).ao ?? true;
+    } catch {
+      /* on */
+    }
+    this.ao.setOn(lookAo);
+    this.ao.start();
     this.addControllers();
     session.addEventListener("end", () => this.leave());
     this.last = performance.now();
@@ -417,6 +437,7 @@ export class XrWalk {
     }
     this.controllers = [];
     this.cam.dispose();
+    this.ao.stop();
     if (this.tool === "camera") this.tool = "teleport";
     this.clearNotes();
     this.hide(null);
@@ -735,6 +756,7 @@ export class XrWalk {
       .multiply(new THREE.Matrix4().makeRotationZ((turn * Math.PI) / 180))
       .multiply(new THREE.Matrix4().makeTranslation(-c.x, -c.y, -c.z));
     p.ghost.matrixWorldNeedsUpdate = true;
+    this.ao.dirty();
     return p;
   }
 
@@ -1809,6 +1831,7 @@ export class XrWalk {
         b("sun:set", "Sunset", x(1), 0.53, w, false),
         b("sun:play", this.playing ? "Stop the day" : "Play the day", x(2), 0.53, w, this.playing !== 0),
         b("sun:shadows", this.shadows ? "Shadows: on" : "Shadows: off", x(3), 0.53, w, this.shadows),
+        b("sun:ao", this.ao.on ? "Soft shading: on" : "Soft shading: off", x(0), 0.66, w, this.ao.on),
         b("sun:back", "Back", x(3), 0.66, w),
       ];
       if (!rs) this.menu.buttons = this.menu.buttons.filter((x) => x.id !== "sun:rise" && x.id !== "sun:set");
@@ -2024,6 +2047,15 @@ export class XrWalk {
       this.setShadows(!this.shadows);
       this.say(this.shadows ? "Shadows on" : "Shadows off (lighter on the headset)");
     }
+    if (what === "ao") {
+      this.ao.setOn(!this.ao.on);
+      try {
+        localStorage.setItem(LOOK_KEY, JSON.stringify({ ao: this.ao.on }));
+      } catch {
+        /* not kept */
+      }
+      this.say(this.ao.on ? "Soft shading on: corners and the floor by walls darken a little" : "Soft shading off");
+    }
   }
 
   /** The menu button the right ray points at. */
@@ -2057,6 +2089,27 @@ export class XrWalk {
   }
 
   /** The model's mesh copied with its triangles sorted by look (see `draw`); the mesh hidden while VR draws the copy. */
+  /** What the soft shading is worked out from: the model as shown (hidden faces collapsed) and the moved pieces where they are. */
+  private aoSources(): AoSource[] {
+    const m = this.host.mesh();
+    const pos = m?.geometry.getAttribute("position");
+    const out: AoSource[] = [];
+    if (m && pos && m.geometry.index) out.push({ pos: pos.array, index: m.geometry.index.array });
+    for (const p of this.placed.values()) {
+      const gp = p.ghost.geometry.getAttribute("position");
+      if (p.ghost.visible && gp) out.push({ pos: gp.array, index: null, matrix: p.ghost.matrix });
+    }
+    return out;
+  }
+  /** The materials that take the soft shading: the model's (shared by what VR draws of it), the moved pieces', the lawn's. */
+  private aoMaterials(): THREE.Material[] {
+    const m = this.host.mesh();
+    const out = m ? [m.material].flat() : [];
+    for (const p of this.placed.values()) out.push(...[p.ghost.material].flat());
+    out.push(this.ground.material as THREE.Material);
+    return out;
+  }
+
   private buildDraw(): void {
     this.dropDraw();
     const m = this.host.mesh();
@@ -2139,6 +2192,7 @@ export class XrWalk {
     this.hiddenNow = faces;
     this.markHidden(faces);
     this.host.hideFaces(faces);
+    this.ao.dirty();
     const d = this.draw;
     if (!d) return;
     const idx = d.index.slice();
@@ -2169,12 +2223,15 @@ export class XrWalk {
       if (this.menuOpen && this.page === "sun") this.layoutMenu();
     }
     this.updateSun();
+    const am = this.host.mesh();
+    if (am) this.ao.update(am.matrixWorld, this.inspecting ? null : this.aoGround);
     // The model rebuilt while in VR: draw the new one (sorted again); shown again by the desktop's display style: hide it.
     const m = this.host.mesh();
     if (this.draw && m !== this.draw.from) {
       this.buildDraw();
       this.applyHidden();
       this.markShadows(this.host.model);
+      this.ao.dirty();
     } else if (this.draw?.from.visible) this.draw.from.visible = false;
     // Holding a part: it goes in front of you once the headset knows where you are.
     if (this.inspecting && this.needsPlace && this.head().lengthSq() > 0.01) {
@@ -2437,6 +2494,8 @@ export class XrWalk {
       menuDot: this.menuDot.visible ? this.menuDot.position.toArray().map((v) => Math.round(v * 1000)) : null,
       rayLength: Math.round((this.controller("right")?.ray.scale.z ?? 0) * 1000),
       dollhouse: !!this.dollhouse,
+      /** Soft shading: on, built (the field's cells and cell size, mm), how long it took, how many times. */
+      ao: { on: this.ao.on, ready: !!this.ao.field, building: this.ao.building, cells: this.ao.field ? this.ao.field.dims.reduce((a, b) => a * b, 1) : 0, cell: Math.round(this.ao.field?.cell ?? 0), ms: this.ao.ms, builds: this.ao.builds, ...this.ao.info() },
       /** How far the right stick has lifted you (mm; negative: lowered). */
       lift: Math.round(this.lift * 1000),
       measures: this.measures.map((m) => Math.round(Math.hypot(m.b[0] - m.a[0], m.b[1] - m.a[1], m.b[2] - m.a[2]))),
