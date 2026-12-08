@@ -816,6 +816,13 @@ test("back in VR after the desk built new programs for the model (X-ray on and o
 });
 
 test("the camera in VR: held in the right hand, its lens level or upright, zoomed with the stick; the trigger takes a photo (no hands in it) kept in the browser; at the desk the Photos button opens them", async ({ page }) => {
+  // Midday (the site guessed): the photos' sky checks below need daylight whatever the clock says.
+  const day = (await savedDocument(page)) as Record<string, unknown>;
+  day.vr = { sun: { month: 3, day: 21, minutes: 720 } };
+  const dayText = JSON.stringify(day);
+  await page.evaluate((t) => localStorage.setItem("cocaide.document.v1", JSON.stringify({ text: t, savedText: t })), dayText);
+  await page.reload();
+  await waitForRebuild(page);
   const problems: string[] = [];
   page.on("pageerror", (e) => problems.push(e.message));
   type Cam = { held: boolean; focal: number; shape: string; level: string; photos: number; last: { width: number; height: number; caption: string; bytes: number } | null; fov: number; looks: number[]; roll: number; shift: number };

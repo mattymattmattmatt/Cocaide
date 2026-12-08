@@ -1809,7 +1809,6 @@ export class XrWalk {
         b("camera:menu", "◀ Menu", x(0), 0.66, w),
         b("sun", `Sun · ${sunTimeText(this.when).split(" ").pop()}`, x(1), 0.66, w, this.playing !== 0),
         b("camera:away", "Put camera away", x(2), 0.66, w),
-        b("camera:back", "Done", x(3), 0.66, w, true),
       ];
       this.menu.lines = [
         `${this.photosTaken} photo${this.photosTaken === 1 ? "" : "s"} this visit · right trigger takes one · right stick up and down zooms (${FOCAL_MIN}–${FOCAL_MAX} mm)`,
@@ -1914,11 +1913,6 @@ export class XrWalk {
       if (this.tool === "camera") this.page = "camera";
       else this.say(`${this.tool[0].toUpperCase()}${this.tool.slice(1)}`);
       this.holdCamera();
-    } else if (id === "camera:back") {
-      this.page = "main";
-      this.toggleMenu();
-      this.say("Right trigger: take a photo");
-      return;
     } else if (id === "camera:menu") {
       // The whole menu (the camera stays in hand until another tool is picked).
       this.page = "main";
