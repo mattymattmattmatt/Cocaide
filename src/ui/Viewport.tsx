@@ -2904,6 +2904,8 @@ export function Viewport({
         vr() {
           return { active: xr.active, ...(xr.active ? { standing: xr.standing(), roofOff: xr.roof(), drawn: { calls: renderer.info.render.calls, triangles: renderer.info.render.triangles } } : {}), marker: marker.visible ? { at: marker.position.toArray().map(Math.round), heading: Math.round((marker.rotation.z * 180) / Math.PI) } : null };
         },
+        /** At the desk: whether the model's surfaces draw (shown, writing colour), as the display style says they should. */
+        surfaces: () => ({ shown: !!mesh?.visible, colour: !!mesh && ([mesh.material].flat() as THREE.Material[]).every((m) => m.colorWrite), style }),
         enterVr: () => xr.enter(),
         vrState: () => xr.state(),
         vrPress: (id: string) => xr.press(id),

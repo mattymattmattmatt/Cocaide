@@ -9,7 +9,10 @@ export class SolidSurfaces {
   private mats = new Map<THREE.Material, boolean>();
   private meshes = new Map<THREE.Mesh, { visible: boolean; renderOrder: number }>();
 
-  /** Make these meshes draw their surfaces (`show`: shown too; false where a copy is drawn in their place). */
+  /**
+   * Make these meshes draw their surfaces (`show`: shown too; false where a copy is drawn in their place). A mesh's
+   * state is noted the first time it is held, so hold it before anything else in the walk changes it.
+   */
   hold(mesh: THREE.Mesh | null, show = true): void {
     if (!mesh) return;
     if (!this.meshes.has(mesh)) this.meshes.set(mesh, { visible: mesh.visible, renderOrder: mesh.renderOrder });

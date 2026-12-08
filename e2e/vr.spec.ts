@@ -815,6 +815,27 @@ test("back in VR after the desk built new programs for the model (X-ray on and o
   expect(glErrors).toEqual([]);
 });
 
+test("the model rebuilt while in VR (an undo at the desk) still shows its surfaces at the desk afterwards, in the style it had", async ({ page }) => {
+  type Surf = { shown: boolean; colour: boolean; style: string };
+  const surfaces = () => page.evaluate("window.__cocaideViewport.surfaces()") as Promise<Surf>;
+  await page.getByPlaceholder("name", { exact: true }).fill("k");
+  await page.getByPlaceholder("value", { exact: true }).fill("5");
+  await page.getByRole("button", { name: "Add", exact: true }).click();
+  await page.waitForTimeout(500);
+  const before = await surfaces();
+  expect(before).toMatchObject({ shown: true, colour: true });
+  await page.getByTestId("view-vr").click();
+  await expect.poll(async () => (await vr(page)).active).toBe(true);
+  await expect.poll(async () => ((await page.evaluate("window.__cocaideViewport.vrState()")) as { ao: { builds: number } }).ao.builds, { timeout: 30_000 }).toBeGreaterThan(0);
+  const builds = ((await page.evaluate("window.__cocaideViewport.vrState()")) as { ao: { builds: number } }).ao.builds;
+  // The parameter undone: the model rebuilt (a new mesh) while VR draws it.
+  await page.locator("body").press("Control+z");
+  await expect.poll(async () => ((await page.evaluate("window.__cocaideViewport.vrState()")) as { ao: { builds: number } }).ao.builds, { timeout: 30_000 }).toBeGreaterThan(builds);
+  await page.evaluate("window.__cocaideViewport.exitVr()");
+  await expect.poll(async () => (await vr(page)).active).toBe(false);
+  expect(await surfaces()).toEqual(before);
+});
+
 test("the camera in VR: held in the right hand, its lens level or upright, zoomed with the stick; the trigger takes a photo (no hands in it) kept in the browser; at the desk the Photos button opens them", async ({ page }) => {
   // Midday (the site guessed): the photos' sky checks below need daylight whatever the clock says.
   const day = (await savedDocument(page)) as Record<string, unknown>;

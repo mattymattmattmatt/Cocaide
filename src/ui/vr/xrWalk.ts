@@ -2241,6 +2241,9 @@ export class XrWalk {
     if (am) this.ao.update(am.matrixWorld, this.inspecting ? null : this.aoGround);
     // The model rebuilt while in VR: draw the new one (sorted again); shown again by the desktop's display style: hide it.
     const m = this.host.mesh();
+    // Seen first as the desk left it (a model rebuilt meanwhile too), before VR's copy hides it: that is what leaving
+    // puts back.
+    this.solid.hold(m, false);
     if (this.draw && m !== this.draw.from) {
       this.buildDraw();
       this.applyHidden();
