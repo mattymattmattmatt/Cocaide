@@ -2786,6 +2786,8 @@ button.look-button:focus-visible { outline: 2px solid var(--accent); outline-off
 .pg-viewer-top button.danger { background: #c62828; }
 .pg-viewer-stage { position: relative; flex: 1; min-height: 0; display: grid; place-items: center; padding: 0 8px; }
 .pg-viewer-stage img { max-width: 100%; max-height: 100%; object-fit: contain; border-radius: 4px; box-shadow: 0 10px 40px rgb(0 0 0 / 0.5); }
+.pg-pano { justify-self: stretch; align-self: stretch; min-height: 240px; border-radius: 4px; overflow: hidden; cursor: grab; touch-action: none; }
+.pg-pano:active { cursor: grabbing; }
 .pg-nav { position: absolute; top: 50%; transform: translateY(-50%); width: 48px; height: 48px; border-radius: 24px; border: none; background: rgb(255 255 255 / 0.12); color: #fff; display: grid; place-items: center; cursor: pointer; }
 .pg-nav.prev { left: 12px; }
 .pg-nav.next { right: 12px; }

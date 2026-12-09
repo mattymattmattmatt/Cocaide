@@ -7,6 +7,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Icon } from "../icons";
 import { deletePhoto, photoFileName, type Photo } from "./store";
+import { PanoViewer } from "./PanoViewer";
 
 const when = (iso: string) => {
   const d = new Date(iso);
@@ -195,7 +196,7 @@ function PhotoViewer({ photos, at, onAt, onClose }: { photos: Photo[]; at: numbe
             <Icon name="chevronLeft" size={28} />
           </button>
         )}
-        {url && <img src={url} alt={p.caption} draggable={false} data-testid="photo-full" />}
+        {url && (p.pano ? <PanoViewer url={url} label={p.caption} /> : <img src={url} alt={p.caption} draggable={false} data-testid="photo-full" />)}
         {at < photos.length - 1 && (
           <button type="button" className="pg-nav next" onClick={() => go(1)} aria-label="Next photo">
             <Icon name="chevronRight" size={28} />

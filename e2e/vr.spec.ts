@@ -1013,7 +1013,7 @@ test("next pin stands you on the floor in front of it, facing it (a pin on a wal
   expect(Math.hypot(s.at[0] - 7500, s.at[1] - 8000)).toBeLessThan(1100);
 
   // A measure started on the floor, then the hand swept about for a while: the GPU holds no more than at the start.
-  type Gpu = { gpu: { textures: number; geometries: number }; menu: boolean };
+  type Gpu = { gpu: { textures: number; geometries: number }; menu: boolean; measuring: boolean; measures: number[] };
   const st = () => page.evaluate("window.__cocaideViewport.vrState()") as Promise<Gpu>;
   await hook(page, (h) => (h as unknown as { vrStandAt(at: number[], heading: number): void }).vrStandAt([5000, 5000, 100], 0));
   await press("measure:points");
@@ -1022,8 +1022,9 @@ test("next pin stands you on the floor in front of it, facing it (a pin on a wal
   await device(page, "d.controllers.left.updateButtonValue('x-button', 0);");
   await expect.poll(async () => (await st()).menu).toBe(false);
   await device(page, "const c = d.controllers.right; c.position.set(0.3, 1.2, -0.3); c.quaternion.set(-0.5, 0, 0, 0.866);");
+  // Each click held until VR has seen it (a slow frame under load can't drop it).
   await device(page, "d.controllers.right.updateButtonValue('trigger', 1);");
-  await page.waitForTimeout(150);
+  await expect.poll(async () => (await st()).measuring).toBe(true);
   await device(page, "d.controllers.right.updateButtonValue('trigger', 0);");
   await page.waitForTimeout(300);
   let before = (await st()).gpu;
@@ -1040,9 +1041,9 @@ test("next pin stands you on the floor in front of it, facing it (a pin on a wal
   await device(page, "d.controllers.right.quaternion.set(-0.3827, 0, 0, 0.9239);");
   await page.waitForTimeout(100);
   await device(page, "d.controllers.right.updateButtonValue('trigger', 1);");
-  await page.waitForTimeout(150);
+  await expect.poll(async () => (await st()).measures.length).toBe(1);
   await device(page, "d.controllers.right.updateButtonValue('trigger', 0);");
-  await page.waitForTimeout(150);
+  await page.waitForTimeout(100);
   await hook(page, (h) => (h as unknown as { exitVr(): void }).exitVr());
   await expect.poll(async () => (await vr(page)).active).toBe(false);
   type Kept = { vr: { pins: { id: string; done?: boolean }[]; measures?: { id: string; a: number[]; b: number[] }[] } };
@@ -1265,4 +1266,44 @@ test("a spoken note: Speak on the pin's keyboard records it (and types what is m
   expect(pin.text).toBe("sill too low");
   await page.getByTestId("vr-review-chip").click();
   await expect(page.getByTestId(`vr-pin-audio-${pin.id}`)).toBeVisible();
+});
+
+test("a 360° photo: the camera's 360° setting takes the whole view round you, a 4096 × 2048 panorama tagged for photo apps, looked round in the gallery", async ({ page }) => {
+  const doc = (await savedDocument(page)) as Record<string, unknown>;
+  doc.vr = { start: { at: [5000, 5000, 100], heading: 90 } };
+  const text = JSON.stringify(doc);
+  await page.evaluate((text) => localStorage.setItem("cocaide.document.v1", JSON.stringify({ text, savedText: text })), text);
+  await page.reload();
+  await waitForRebuild(page);
+  const press = (id: string) => page.evaluate(`window.__cocaideViewport.vrPress(${JSON.stringify(id)})`);
+  await page.getByTestId("view-vr").click();
+  await expect.poll(async () => (await vr(page)).active).toBe(true);
+  await press("tool:camera");
+  await press("camera:pano");
+  const shot = (await page.evaluate("window.__cocaideViewport.vrShoot()")) as { width: number; height: number; caption: string } | null;
+  expect(shot).toMatchObject({ width: 4096, height: 2048 });
+  expect(shot!.caption).toMatch(/^360° panorama · sun /);
+  const stored = (await page.evaluate(`(async () => {
+    const db = await new Promise((res) => { const q = indexedDB.open("cocaide-photos"); q.onsuccess = () => res(q.result); });
+    const [p] = await new Promise((res) => { const r = db.transaction("photos").objectStore("photos").getAll(); r.onsuccess = () => res(r.result); });
+    const bytes = new Uint8Array(await p.blob.arrayBuffer());
+    const head = new TextDecoder().decode(bytes.subarray(0, 3000));
+    const bmp = await createImageBitmap(p.blob);
+    const c = document.createElement("canvas"); c.width = 64; c.height = 32;
+    const g = c.getContext("2d"); g.drawImage(bmp, 0, 0, 64, 32);
+    const d = g.getImageData(0, 0, 64, 32).data;
+    const px = (x, y) => [0, 1, 2].map((k) => d[(y * 64 + x) * 4 + k]);
+    return { pano: p.pano, xmp: head.includes("GPano:ProjectionType>equirectangular"), w: bmp.width, h: bmp.height, top: px(32, 1), bottom: px(32, 30), wall: px(32, 14) };
+  })()`)) as { pano: boolean; xmp: boolean; w: number; h: number; top: number[]; bottom: number[]; wall: number[] };
+  expect(stored).toMatchObject({ pano: true, xmp: true, w: 4096, h: 2048 });
+  // Straight up: the sky, the colour it is at this hour; straight down: the slab.
+  const sky = (await page.evaluate("window.__cocaideViewport.vrState().sun.sky")) as number;
+  [sky >> 16, (sky >> 8) & 255, sky & 255].forEach((v, k) => expect(Math.abs(stored.top[k] - v)).toBeLessThan(8));
+  expect(stored.bottom.join()).not.toBe(stored.top.join());
+  await page.evaluate("window.__cocaideViewport.exitVr()");
+  await expect.poll(async () => (await vr(page)).active).toBe(false);
+  await page.getByTestId("view-photos").click();
+  await page.locator(".pg-grid li button").first().click();
+  await expect(page.getByTestId("photo-pano").locator("canvas")).toBeVisible();
+  await expect(page.getByTestId("photo-full")).toHaveCount(0);
 });

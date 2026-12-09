@@ -17,6 +17,8 @@ export interface Photo {
   from: "vr" | "phone";
   /** "24 mm · 3:2 · sun 21 Jun 15:00". */
   caption: string;
+  /** A 360° panorama (equirectangular, twice as wide as high): looked round in the viewer, not just shown. */
+  pano?: boolean;
   blob: Blob;
   thumb: Blob;
 }

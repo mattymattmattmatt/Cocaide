@@ -94,6 +94,8 @@ export class VrCamera {
   level: Level = "level";
   /** Pins and measures drawn in the photo. */
   notes = false;
+  /** The next photo is a 360° panorama (from where you stand, all round) instead of through the lens. */
+  pano = false;
   grid = true;
   private screen: THREE.Mesh;
   private screenMat: THREE.MeshBasicMaterial;

@@ -40,6 +40,7 @@ import { sunTimeText } from "../../geom/sun";
 import { btn, cameraPage, finishPage, gotoPage, VR_FINISHES, keysPage, NOTE_MAX, showPage, sunButtonLabel, sunPage, typeKey, type MenuPage, type Typing } from "./vrMenus";
 import { VrSunLight } from "./sunLight";
 import { canRecord, clock, VOICE_MAX_S, VoiceNote } from "./voiceNote";
+import { shootPano, withPanoXmp } from "./pano";
 import { dropDrawCopy, hideInCopy, makeDrawCopy, type DrawCopy } from "./drawCopy";
 import type { Vec3 } from "../../doc/types";
 import type { RebuildView } from "../../worker/protocol";
@@ -2008,7 +2009,7 @@ export class XrWalk {
     }
     if (this.page === "camera") {
       const c = this.cam;
-      return show(cameraPage({ focal: c.focal, shape: c.shape, level: c.level, notes: c.notes, grid: c.grid, photos: this.photosTaken, when: this.light.when, playing: this.light.playing }));
+      return show(cameraPage({ focal: c.focal, shape: c.shape, level: c.level, notes: c.notes, grid: c.grid, photos: this.photosTaken, when: this.light.when, playing: this.light.playing, pano: c.pano }));
     }
     if (this.page === "sun") {
       const l = this.light;
@@ -2193,6 +2194,10 @@ export class XrWalk {
     else if (kind === "level") c.level = value as Level;
     else if (kind === "notes") c.notes = !c.notes;
     else if (kind === "grid") c.grid = !c.grid;
+    else if (kind === "pano") {
+      c.pano = !c.pano;
+      this.say(c.pano ? "360° photo: the trigger takes the whole view round you" : "Back to the lens");
+    } else if (kind === "lens" || kind === "shape" || kind === "level") c.pano = false;
   }
 
   /** The camera in the right hand while the Camera tool is in use, put away otherwise. */
@@ -2201,6 +2206,21 @@ export class XrWalk {
     if (this.tool === "camera" && r) {
       if (this.cam.device.parent !== r.grip) r.grip.add(this.cam.device);
     } else this.cam.device.removeFromParent();
+  }
+
+  /**
+   * The 360° photo: all round from your eyes, level, the way you face in its middle (walking); held into a dollhouse
+   * or round a part, from the camera's lens instead, the way it points.
+   */
+  private shootPano(): Promise<{ pixels: Uint8Array; width: number; height: number }> {
+    const small = !!this.dollhouse || this.inspecting;
+    const at = small ? new THREE.Vector3().setFromMatrixPosition(this.cam.lens.matrixWorld) : this.head();
+    let yaw = this.headYaw();
+    if (small) {
+      const f = new THREE.Vector3(0, 0, -1).transformDirection(this.cam.lens.matrixWorld);
+      if (Math.hypot(f.x, f.z) > 1e-6) yaw = Math.atan2(-f.x, -f.z);
+    }
+    return shootPano(this.host.renderer, this.host.scene, at, yaw, 0.05 * this.cam.scale, [...this.photoHides(), this.cam.device]);
   }
 
   /** What a photo leaves out: hands, rays, the menu, labels, handles; pins and measures unless asked. */
@@ -2229,10 +2249,13 @@ export class XrWalk {
     this.cam.flash();
     this.pulse("right", 0.8, 60);
     try {
-      const shot = await this.cam.shoot(this.host.renderer, this.host.scene, this.photoHides());
-      const blob = await pixelsToJpeg(shot.pixels, shot.width, shot.height);
-      const caption = `${lensText(this.cam.focal, this.cam.shape, this.cam.level)} · sun ${sunTimeText(this.light.when)}`;
-      await savePhoto({ project: this.host.project?.() ?? "Cocaide", taken: new Date().toISOString(), width: shot.width, height: shot.height, from: "vr", caption, blob });
+      const pano = this.cam.pano;
+      const shot = pano ? await this.shootPano() : await this.cam.shoot(this.host.renderer, this.host.scene, this.photoHides());
+      let blob = await pixelsToJpeg(shot.pixels, shot.width, shot.height);
+      // Tagged as a panorama, so photo apps and sites let you look round it.
+      if (pano) blob = new Blob([withPanoXmp(new Uint8Array(await blob.arrayBuffer()), shot.width, shot.height) as BlobPart], { type: "image/jpeg" });
+      const caption = `${pano ? "360° panorama" : lensText(this.cam.focal, this.cam.shape, this.cam.level)} · sun ${sunTimeText(this.light.when)}`;
+      await savePhoto({ project: this.host.project?.() ?? "Cocaide", taken: new Date().toISOString(), width: shot.width, height: shot.height, from: "vr", caption, blob, ...(pano ? { pano: true } : {}) });
       this.photosTaken++;
       this.lastPhoto = { width: shot.width, height: shot.height, caption, bytes: blob.size };
       this.say(`Photo ${this.photosTaken} saved`);
@@ -2674,6 +2697,7 @@ export class XrWalk {
       lift: Math.round(this.lift * 1000),
       measures: this.measures.map((m) => Math.round(Math.hypot(m.b[0] - m.a[0], m.b[1] - m.a[1], m.b[2] - m.a[2]))),
       measureMode: this.measureMode,
+      measuring: !!this.measuring,
       cards: this.measures.filter((m) => m.text).map((m) => m.text),
       faceHover: this.faceHover?.text ?? null,
       /** Measuring points: the height above the floor shown at the pointer (mm), null when none is. */

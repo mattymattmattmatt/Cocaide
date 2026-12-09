@@ -475,7 +475,8 @@ export function Viewport({
       on = false;
     };
   }, []);
-  useEffect(() => vrApi.current?.sync(), [vr?.start, vr?.placing, vr?.showStart, vr?.pins, vr?.moves, vr?.notesHidden]);
+  // Everything the desk view draws from the VR notes, and a note to glide to (the magnifier in the review panel).
+  useEffect(() => vrApi.current?.sync(), [vr?.start, vr?.placing, vr?.showStart, vr?.pins, vr?.moves, vr?.measures, vr?.notesHidden, vr?.focus]);
   const [hover, setHover] = useState<Hover | null>(null);
   /** Another sketch's entity under the pointer, when a session's reference field takes one (its tip, in the view's pixels). */
   const [sketchHover, setSketchHover] = useState<{ x: number; y: number; hit: SketchEntityHit } | null>(null);
