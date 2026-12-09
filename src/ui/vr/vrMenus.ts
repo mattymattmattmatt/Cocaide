@@ -52,8 +52,12 @@ export function typeKey(t: Typing, key: string): void {
   }
 }
 
-export function keysPage(t: Typing): MenuPage {
+/** The keyboard's microphone: null where the browser can't record; else whether it is recording, for how long, and whether the pin has a recording. */
+export type VoiceState = { recording: boolean; seconds: number; has: boolean } | null;
+
+export function keysPage(t: Typing, voice: VoiceState = null): MenuPage {
   const up = upperNext(t);
+  const secs = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
   const rows = ["1234567890", "qwertyuiop", "asdfghjkl'", "zxcvbnm,.?"];
   return {
     title: "Note on the pin",
@@ -61,12 +65,18 @@ export function keysPage(t: Typing): MenuPage {
     buttons: [
       ...rows.flatMap((r, j) => [...r].map((ch, i) => btn(`key:${ch}`, up ? ch.toUpperCase() : ch, 0.035 + i * 0.094, 0.24 + j * 0.118, 0.086))),
       btn("key:shift", "⇧ Shift", 0.035, 0.715, 0.17, t.shift),
-      btn("key:space", "Space", 0.215, 0.715, 0.36),
+      ...(voice
+        ? [btn("key:space", "Space", 0.215, 0.715, 0.2), btn("key:voice", voice.recording ? `■ Stop ${secs(voice.seconds)}` : voice.has ? "● Again" : "● Speak", 0.425, 0.715, 0.15, voice.recording, "#e5484d")]
+        : [btn("key:space", "Space", 0.215, 0.715, 0.36)]),
       btn("key:back", "⌫", 0.585, 0.715, 0.12),
       btn("key:clear", "Clear", 0.715, 0.715, 0.12),
       btn("key:done", "Done", 0.845, 0.715, 0.12, true),
     ],
-    lines: [`${t.text.length} / ${NOTE_MAX} · point and pull the trigger · X or Done when finished`],
+    lines: [
+      voice?.recording
+        ? "Recording: say the note · Stop (or Done) keeps it on the pin, played back at the desk"
+        : `${t.text.length} / ${NOTE_MAX} · point and pull the trigger${voice ? " · Speak records it" : ""}${voice?.has ? " (recorded)" : ""} · X or Done when finished`,
+    ],
   };
 }
 

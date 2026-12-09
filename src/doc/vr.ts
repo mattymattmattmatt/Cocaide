@@ -30,7 +30,12 @@ export interface VrPin {
   made?: string;
   /** Dealt with (ticked off at the desk): kept, but drawn faded and listed last. */
   done?: boolean;
+  /** A spoken note: the recording, a data URL ("data:audio/webm;base64,..."), at most about half a minute. */
+  audio?: string;
 }
+
+/** The longest recording a pin keeps, as a data URL's length (about a minute of speech-quality audio). */
+export const PIN_AUDIO_MAX = 600_000;
 
 /**
  * A measure taken in VR, kept for the desk: from one point to another (model mm), and what it said when it was more
@@ -183,7 +188,8 @@ export function vrProblems(raw: unknown): [string, string][] {
     });
   };
   list("pins", (o, path) => {
-    keys(o, path, ["id", "at", "tag", "text", "made", "done"]);
+    keys(o, path, ["id", "at", "tag", "text", "made", "done", "audio"]);
+    if (o.audio !== undefined && (typeof o.audio !== "string" || !o.audio.startsWith("data:audio/") || o.audio.length > PIN_AUDIO_MAX)) out.push([`${path}.audio`, "must be a recording: a data URL (data:audio/...), about a minute at most"]);
     if (o.done !== undefined && typeof o.done !== "boolean") out.push([`${path}.done`, "must be true or false"]);
     if (!vec(o.at)) out.push([`${path}.at`, "must be a point [x, y, z] (mm)"]);
     if (!PIN_TAGS.includes(o.tag as PinTag)) out.push([`${path}.tag`, `must be ${PIN_TAGS.map((t) => `"${t}"`).join(", ")}`]);

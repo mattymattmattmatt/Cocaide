@@ -34,11 +34,12 @@
 // and comes back as it was when you leave.
 
 import * as THREE from "three";
-import { niceName, PIN_COLORS, PIN_TAGS, PIN_WORDS, type PinTag, type VrMove, type VrMeasure, type VrNotes, type VrPin, type VrSite, type VrStart, type VrSun, type VrView, type VrFinish, freeViewName } from "../../doc/vr";
+import { niceName, PIN_AUDIO_MAX, PIN_COLORS, PIN_TAGS, PIN_WORDS, type PinTag, type VrMove, type VrMeasure, type VrNotes, type VrPin, type VrSite, type VrStart, type VrSun, type VrView, type VrFinish, freeViewName } from "../../doc/vr";
 import { appearanceKey, finishLight, sameAppearance, type Appearance } from "../../appearance";
 import { sunTimeText } from "../../geom/sun";
-import { btn, cameraPage, finishPage, gotoPage, VR_FINISHES, keysPage, showPage, sunButtonLabel, sunPage, typeKey, type MenuPage, type Typing } from "./vrMenus";
+import { btn, cameraPage, finishPage, gotoPage, VR_FINISHES, keysPage, NOTE_MAX, showPage, sunButtonLabel, sunPage, typeKey, type MenuPage, type Typing } from "./vrMenus";
 import { VrSunLight } from "./sunLight";
+import { canRecord, clock, VOICE_MAX_S, VoiceNote } from "./voiceNote";
 import { dropDrawCopy, hideInCopy, makeDrawCopy, type DrawCopy } from "./drawCopy";
 import type { Vec3 } from "../../doc/types";
 import type { RebuildView } from "../../worker/protocol";
@@ -225,6 +226,8 @@ export class XrWalk {
   private pressed = new Set<string>();
   private last = 0;
   private toast: THREE.Sprite | null = null;
+  /** What the toast last said (for tests). */
+  private said = "";
   private toastUntil = 0;
   /** When the Sun page was last redrawn while the day plays (page clock, ms). */
   private sunDrawn = 0;
@@ -264,6 +267,9 @@ export class XrWalk {
   private finishGroup = 0;
   private finishLook: Appearance | null = VR_FINISHES[0].swatches[0].appearance;
   private finished = new Map<string, Finished>();
+  /** A spoken note being recorded on the keyboard, and when its clock was last drawn. */
+  private voice: VoiceNote | null = null;
+  private voiceDrawn = 0;
   private lookMats = new Map<string, THREE.MeshStandardMaterial>();
   private gotoPageNo = 0;
   /** Places saved in this visit (Go to > Save this spot): to the document when you leave. */
@@ -471,6 +477,9 @@ export class XrWalk {
       const it = p.item;
       moves.push({ id: newId("move"), body: it.partBody ?? it.body, ...(it.partBody !== undefined ? { component: it.body } : {}), move: dm.map((v) => Math.round(v)) as Vec3, ...(dt ? { turn: Math.round(dt * 10) / 10 } : {}), centre: p.centre.map((v) => Math.round(v)) as Vec3, made: stamp() });
     }
+    // A recording still going when you leave: thrown away (it can't finish in time to be kept).
+    this.voice?.cancel();
+    this.voice = null;
     // A note still being typed when you leave: its words kept on its pin.
     if (this.typing) {
       const t = this.typing;
@@ -766,6 +775,7 @@ export class XrWalk {
 
   /** A word in front of you for a moment ("Roof off"). */
   private say(text: string): void {
+    this.said = text;
     if (this.toast) {
       this.host.scene.remove(this.toast);
       disposeSprite(this.toast);
@@ -1497,7 +1507,7 @@ export class XrWalk {
     const head = new THREE.Mesh(new THREE.SphereGeometry(55, 16, 12), new THREE.MeshLambertMaterial({ color, emissive: color, emissiveIntensity: 0.35 }));
     head.position.set(0, 0, 470);
     // The label sits on the head and grows upward with what it says (wrapped and sized to it).
-    const label = pinSprite(`${p.done ? "✓ " : ""}${PIN_WORDS[p.tag]}`, p.text ?? "", `#${color.toString(16).padStart(6, "0")}${p.done ? "99" : "ee"}`, 1.1);
+    const label = pinSprite(`${p.done ? "✓ " : ""}${PIN_WORDS[p.tag]}${p.audio ? " 🔊" : ""}`, p.text ?? "", `#${color.toString(16).padStart(6, "0")}${p.done ? "99" : "ee"}`, 1.1);
     label.center.set(0.5, 0);
     label.position.set(0, 0, 540);
     g.add(stick, head, label);
@@ -1533,10 +1543,60 @@ export class XrWalk {
     typeKey(this.typing, key);
     this.layoutMenu();
   }
+  /** Speak on the keyboard: the microphone on (what is made out typed in as it is heard), or off and the recording on the pin. */
+  private async toggleVoice(): Promise<void> {
+    if (!this.typing) return;
+    if (this.voice?.recording) return this.stopVoice();
+    const pin = this.typing.pin;
+    const v = new VoiceNote();
+    this.voice = v;
+    try {
+      await v.start((words) => {
+        const t = this.typing;
+        if (!t || t.pin !== pin || !words) return;
+        const joined = `${t.text}${t.text && !/\s$/.test(t.text) ? " " : ""}${words}`;
+        t.text = joined.slice(0, NOTE_MAX);
+        if (this.menuOpen && this.page === "keys") this.layoutMenu();
+      });
+      this.voiceDrawn = performance.now();
+      this.say(`Recording · say the note (up to ${VOICE_MAX_S} s)`);
+    } catch (e) {
+      this.voice = null;
+      this.say(`No microphone: ${e instanceof Error && e.name === "NotAllowedError" ? "not allowed in this browser" : "none to record with"}`);
+    }
+    if (this.menuOpen && this.page === "keys") this.layoutMenu();
+  }
+
+  /** The recording stopped and put on its pin (when it finishes: a moment later). */
+  private async stopVoice(): Promise<void> {
+    const v = this.voice;
+    const pin = this.typing?.pin;
+    if (!v) return;
+    const secs = v.seconds;
+    this.voice = null;
+    const url = await v.stop();
+    const p = this.pins.find((x) => x.id === pin);
+    if (p && url && url.length <= PIN_AUDIO_MAX) {
+      p.audio = url;
+      if (!this.typing || this.typing.pin !== p.id) {
+        discard(this.pinObjs.get(p.id) ?? []);
+        this.drawPin(p);
+      }
+      this.say(`Recorded ${clock(secs)} · played back at the desk`);
+    } else this.say(url ? "Too long to keep: try a shorter note" : "Nothing recorded");
+    if (this.menuOpen && this.page === "keys") this.layoutMenu();
+  }
+
   /** Done: the words on the pin (none: just "Note"), the keyboard put away. */
   private finishTyping(keep = true): void {
     const t = this.typing;
     if (!t) return;
+    // Still recording: kept (it lands on the pin as soon as it is done).
+    if (this.voice?.recording) {
+      if (keep) void this.stopVoice();
+      else this.voice.cancel();
+      if (!keep) this.voice = null;
+    }
     this.typing = null;
     const p = this.pins.find((x) => x.id === t.pin);
     if (p && keep) {
@@ -1911,7 +1971,10 @@ export class XrWalk {
       this.menu.lines = pg.lines;
       this.menu.draw();
     };
-    if (this.page === "keys" && this.typing) return show(keysPage(this.typing));
+    if (this.page === "keys" && this.typing) {
+      const pin = this.pins.find((x) => x.id === this.typing!.pin);
+      return show(keysPage(this.typing, canRecord() ? { recording: !!this.voice?.recording, seconds: this.voice?.seconds ?? 0, has: !!pin?.audio } : null));
+    }
     this.menu.field = null;
     if (this.inspecting) {
       const s = this.heldPose().scale;
@@ -2004,6 +2067,7 @@ export class XrWalk {
 
   private menuPick(id: string): void {
     if (id === "key:done") return this.finishTyping();
+    if (id === "key:voice") return void this.toggleVoice();
     if (id.startsWith("key:")) return this.typeKey(id.slice(4));
     if (id.startsWith("tool:")) {
       this.tool = id.slice(5) as VrTool;
@@ -2286,6 +2350,13 @@ export class XrWalk {
     const t = performance.now();
     const dt = Math.max(0, Math.min(0.1, (t - this.last) / 1000));
     this.last = t;
+    if (this.voice?.recording) {
+      if (this.voice.seconds >= VOICE_MAX_S) void this.stopVoice();
+      else if (t - this.voiceDrawn > 500 && this.menuOpen && this.page === "keys") {
+        this.voiceDrawn = t;
+        this.layoutMenu();
+      }
+    }
     if (this.light.step(dt)) {
       // The Sun page's clock kept up a few times a second, not every frame (each redraw sends the panel to the GPU).
       if (this.menuOpen && this.page === "sun" && t - this.sunDrawn > 200) {
@@ -2584,6 +2655,7 @@ export class XrWalk {
   state() {
     return {
       tool: this.tool,
+      said: this.said,
       finishes: [...this.finished.entries()].map(([key, f]) => ({ key, color: f.look.color, fresh: f.fresh, skin: !!f.skin?.parent })),
       snap: this.snap,
       pinTag: this.pinTag,

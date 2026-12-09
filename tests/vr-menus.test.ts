@@ -40,3 +40,16 @@ describe("VR menu pages", () => {
     expect(pg.buttons.filter((b) => /^show:n\d/.test(b.id)).length).toBe(6);
   });
 });
+
+import { keysPage as keysPage2 } from "../src/ui/vr/vrMenus";
+
+describe("the keyboard's microphone", () => {
+  const t = { pin: "p", text: "", shift: false };
+  it("is left off where the browser can't record; Speak, then Stop with the clock, then Again", () => {
+    expect(keysPage2(t).buttons.map((b) => b.id)).not.toContain("key:voice");
+    const label = (v: Parameters<typeof keysPage2>[1]) => keysPage2(t, v).buttons.find((b) => b.id === "key:voice")?.label;
+    expect(label({ recording: false, seconds: 0, has: false })).toBe("● Speak");
+    expect(label({ recording: true, seconds: 7.4, has: false })).toBe("■ Stop 0:07");
+    expect(label({ recording: false, seconds: 0, has: true })).toBe("● Again");
+  });
+});

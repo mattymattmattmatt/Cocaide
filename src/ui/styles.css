@@ -2621,6 +2621,7 @@ button.look-button:focus-visible { outline: 2px solid var(--accent); outline-off
 .vr-pin-body { flex: 1; display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px; }
 .vr-pin-body input { width: 100%; margin-top: 3px; }
 .vr-pin-body input[type="text"] { width: 100%; margin-top: 3px; }
+.vr-pin-audio { width: 100%; height: 30px; margin-top: 3px; }
 .vr-review-pin.done .vr-pin-body strong, .vr-review-pin.done .vr-pin-dot { opacity: 0.45; }
 .vr-review-pin.done .vr-pin-body strong { text-decoration: line-through; }
 .vr-review-measure > div { flex: 1; }

@@ -171,6 +171,7 @@ export function VrReview(p: VrReviewProps) {
                     onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()}
                     data-testid={`vr-pin-text-${pin.id}`}
                   />
+                  {pin.audio && <audio className="vr-pin-audio" controls preload="none" src={pin.audio} aria-label="The spoken note" data-testid={`vr-pin-audio-${pin.id}`} />}
                 </div>
                 <button className="icon" aria-label="Take the pin away" onClick={() => p.onPinDelete(pin.id)} data-testid={`vr-pin-delete-${pin.id}`}>
                   <Icon name="x" size={12} />

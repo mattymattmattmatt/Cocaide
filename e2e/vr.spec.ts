@@ -1203,3 +1203,66 @@ test("Finish: the wall painted sage in VR (a skin over it, the floor and wall st
   await expect.poll(async () => ((await savedDocument(page)) as Kept).bodyAppearances?.wall).toEqual({ color: "#9caf88", finish: "matte" });
   expect(((await savedDocument(page)) as Kept).vr?.finishes).toBeUndefined();
 });
+
+test("a spoken note: Speak on the pin's keyboard records it (and types what is made out), kept on the pin and played back at the desk", async ({ page }) => {
+  // A microphone (a tone) and a recogniser that hears one phrase.
+  await page.addInitScript(() => {
+    navigator.mediaDevices.getUserMedia = async () => {
+      const ctx = new AudioContext();
+      const osc = ctx.createOscillator();
+      const out = ctx.createMediaStreamDestination();
+      osc.connect(out);
+      osc.start();
+      return out.stream;
+    };
+    const w = window as unknown as { webkitSpeechRecognition: unknown; SpeechRecognition: unknown };
+    w.SpeechRecognition = w.webkitSpeechRecognition = class {
+      onresult: ((e: unknown) => void) | null = null;
+      onerror = null;
+      lang = "";
+      continuous = false;
+      interimResults = false;
+      start() {
+        setTimeout(() => this.onresult?.({ resultIndex: 0, results: [Object.assign([{ transcript: " sill too low " }], { isFinal: true })] }), 300);
+      }
+      stop() {}
+    };
+  });
+  const doc = (await savedDocument(page)) as Record<string, unknown>;
+  doc.vr = { start: { at: [2000, 1000, 100], heading: 90 } };
+  const text = JSON.stringify(doc);
+  await page.evaluate((text) => localStorage.setItem("cocaide.document.v1", JSON.stringify({ text, savedText: text })), text);
+  await page.reload();
+  await waitForRebuild(page);
+  type St = { menu: boolean; typing: string | null; menuButtons: string[]; menuLabels?: string[] };
+  const st = () => page.evaluate("window.__cocaideViewport.vrState()") as Promise<St>;
+  const press = (id: string) => page.evaluate(`window.__cocaideViewport.vrPress(${JSON.stringify(id)})`);
+  await page.getByTestId("view-vr").click();
+  await expect.poll(async () => (await vr(page)).active).toBe(true);
+  await press("tool:pin");
+  await press("tag:note");
+  await device(page, "d.controllers.left.updateButtonValue('x-button', 1);");
+  await page.waitForTimeout(100);
+  await device(page, "d.controllers.left.updateButtonValue('x-button', 0);");
+  await expect.poll(async () => (await st()).menu).toBe(false);
+  await device(page, "const c = d.controllers.right; c.position.set(0.3, 1.2, -0.3); c.quaternion.set(0, 0, 0, 1);");
+  await device(page, "d.controllers.right.updateButtonValue('trigger', 1);");
+  await page.waitForTimeout(200);
+  await device(page, "d.controllers.right.updateButtonValue('trigger', 0);");
+  await expect.poll(async () => (await st()).typing).toBe("");
+  expect((await st()).menuButtons).toContain("key:voice");
+  await press("key:voice");
+  await expect.poll(async () => (await st()).typing).toBe("sill too low"); // heard and typed in
+  await page.waitForTimeout(1200);
+  await press("key:done"); // still recording: kept as it finishes
+  await expect.poll(async () => (await st()).menu).toBe(false);
+  await page.waitForTimeout(500);
+  await hook(page, (h) => (h as unknown as { exitVr(): void }).exitVr());
+  await expect.poll(async () => (await vr(page)).active).toBe(false);
+  type Kept = { vr?: { pins?: { id: string; text?: string; audio?: string }[] } };
+  await expect.poll(async () => ((await savedDocument(page)) as Kept).vr?.pins?.[0]?.audio?.slice(0, 11)).toBe("data:audio/");
+  const pin = ((await savedDocument(page)) as Kept).vr!.pins![0];
+  expect(pin.text).toBe("sill too low");
+  await page.getByTestId("vr-review-chip").click();
+  await expect(page.getByTestId(`vr-pin-audio-${pin.id}`)).toBeVisible();
+});
