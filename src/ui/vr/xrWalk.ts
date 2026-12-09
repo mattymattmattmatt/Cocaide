@@ -2925,6 +2925,12 @@ export class XrWalk {
             c.ray.visible = false;
             if (c.knob) c.knob.visible = false;
           }
+      // Bare hands: no rays hanging off your fingers. The right one shows only while it points at something it can
+      // work: the menu, the wrist plan, a spoken pin, or what the tool lands on. The left never (its arc shows as you aim).
+      for (const c of this.controllers) {
+        if (!c.active || !c.bare) continue;
+        c.ray.visible = c === r && (this.menuDot.visible || !!this.mapAt || !!this.audioAt || this.pointer.visible);
+      }
       if (this.tool === "measure" && !this.menuOpen && this.measureMode === "points") this.liveMeasure(r);
       this.showHeight(this.tool === "measure" && !this.menuOpen && this.measureMode === "points" && !this.measuring && !this.inspecting && !this.dollhouse ? r : null);
       if (this.tool === "measure" && !this.menuOpen && this.measureMode === "faces") this.hoverFace(r);

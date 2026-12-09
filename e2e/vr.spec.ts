@@ -1398,8 +1398,10 @@ test("bare hands: drawn as hands; a left pinch teleports, the left palm-up pinch
   await expect.poll(async () => (await st()).hands.right.joints).toBe(25);
   // Drawn as hands (the skinned hand models, served with the app), not as balls.
   await expect.poll(async () => (await st()).hands.right.mesh && (await st()).hands.left.mesh).toBe(true);
-  // Nothing of the controllers: no balls, no cones, no button labels.
-  for (const h of [(await st()).hands.left, (await st()).hands.right]) expect([h.balls, h.cone, h.label]).toEqual([false, false, false]);
+  // Nothing of the controllers: no balls, no cones, no button labels, and no rays pointing at nothing.
+  type HandRay = { ray: boolean };
+  await expect.poll(async () => ((await st()).hands.right as unknown as HandRay).ray).toBe(false);
+  for (const h of [(await st()).hands.left, (await st()).hands.right]) expect([h.balls, h.cone, h.label, (h as unknown as HandRay).ray]).toEqual([false, false, false, false]);
   // The left pinch, aimed at the floor ahead, teleports there.
   const at0 = (await vr(page)).standing!;
   await device(page, "const h = d.hands.left; h.position.set(-0.2, 1.2, -0.3); h.quaternion.set(-0.2588, 0, 0, 0.9659); h.updatePinchValue(1);");
@@ -1415,6 +1417,18 @@ test("bare hands: drawn as hands; a left pinch teleports, the left palm-up pinch
   };
   await menuGesture();
   await expect.poll(async () => (await st()).menu).toBe(true);
+  // Pointed at the open menu: the right hand's ray shows, to see what it points at.
+  {
+    const from = [0.1, 1.2, -0.1];
+    const to = [0, 1.4, -0.55];
+    const d = to.map((v, i) => v - from[i]);
+    const l = Math.hypot(...d);
+    const b = d.map((v) => v / l);
+    const q = [b[1], -b[0], 0, 1 - b[2]];
+    const ql = Math.hypot(...q);
+    await device(page, `const h = d.hands.right; h.position.set(${from.join(",")}); h.quaternion.set(${q.map((v) => v / ql).join(",")});`);
+    await expect.poll(async () => ((await st()).hands.right as unknown as { ray: boolean }).ray).toBe(true);
+  }
   await page.waitForTimeout(200);
   expect((await vr(page)).standing!.at).toEqual(at1.at);
   await menuGesture();
