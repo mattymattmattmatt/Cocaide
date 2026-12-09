@@ -264,3 +264,22 @@ export function acceptMove(doc: Doc, id: string): { doc: Doc; note?: string } | 
   } else out = moved;
   return { doc: Object.keys(nextVr).length ? { ...out, vr: nextVr } : (({ vr: _drop, ...r }) => r)(out), ...(note ? { note } : {}) };
 }
+
+/**
+ * Several moves accepted at once (Accept all): each one taken in turn on the document the last one left, so every
+ * move lands (one document, one undo step); the notes of those that did, and what went wrong with any that didn't.
+ */
+export function acceptMoves(doc: Doc, ids: string[]): { doc: Doc; notes: string[]; errors: string[] } {
+  let cur = doc;
+  const notes: string[] = [];
+  const errors: string[] = [];
+  for (const id of ids) {
+    const r = acceptMove(cur, id);
+    if ("error" in r) errors.push(r.error);
+    else {
+      cur = r.doc;
+      if (r.note && !notes.includes(r.note)) notes.push(r.note);
+    }
+  }
+  return { doc: cur, notes, errors };
+}

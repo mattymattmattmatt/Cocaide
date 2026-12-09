@@ -44,7 +44,7 @@ describe("standing at the start", () => {
   });
 });
 
-import { acceptMove, vrNotesOf, withNotes } from "../src/doc/vr";
+import { acceptMove, acceptMoves, vrNotesOf, withNotes } from "../src/doc/vr";
 import { isFurniture, itemsOf, moved } from "../src/ui/vr/items";
 import { composeScene } from "../src/assembly/scene";
 
@@ -66,6 +66,23 @@ describe("notes from VR: pins and moved furniture", () => {
     expect((r.doc.features as unknown[]).at(-1)).toEqual({ id: "vr_move_1", op: "move", bodies: ["sofa"], translate: [500, 0, 0], rotate: { axis: { origin: [3000, 6000, 400], direction: [0, 0, 1] }, angle: 90 } });
     expect(r.doc.vr).toEqual({ start: { at: [0, 0, 0], heading: 0 } });
     expect(acceptMove(doc, "nope")).toEqual({ error: 'no VR move "nope"' });
+  });
+
+  it("Accept all: every move lands in one document (each on what the last left), the proposals gone", () => {
+    const moves = [
+      { id: "m1", body: "sofa", move: [500, 0, 0], centre: [3000, 6000, 400] },
+      { id: "m2", body: "bed", move: [0, 300, 0], centre: [1000, 1000, 300] },
+      { id: "m3", body: "chair", move: [0, 0, 0], turn: 45, centre: [2000, 2000, 300] },
+    ];
+    const doc = { ...base, features: [], vr: { moves } };
+    const r = acceptMoves(doc, ["m1", "m2", "m3", "gone"]);
+    expect((r.doc.features as { id: string; bodies: string[] }[]).map((f) => [f.id, f.bodies[0]])).toEqual([
+      ["vr_move_1", "sofa"],
+      ["vr_move_2", "bed"],
+      ["vr_move_3", "chair"],
+    ]);
+    expect("vr" in r.doc).toBe(false);
+    expect(r.errors).toEqual(['no VR move "gone"']);
   });
 
   it("in an assembly: on the component's part, in the part's own coordinates", () => {

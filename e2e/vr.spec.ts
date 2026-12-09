@@ -978,3 +978,79 @@ test("the camera in VR: held in the right hand, its lens level or upright, zoome
   await expect(page.getByTestId("view-photos")).toHaveText(/Photos \(1\)/);
   expect(problems).toEqual([]);
 });
+
+test("next pin stands you on the floor in front of it, facing it (a pin on a wall or a deck); a measure being drawn makes nothing new each frame; Accept all at the desk takes every move", async ({ page }) => {
+  const doc = (await savedDocument(page)) as Record<string, unknown>;
+  // A note on the wall's south face at eye height, and one on the deck (its top at 600).
+  doc.vr = {
+    start: { at: [2000, 1000, 100], heading: 90 },
+    pins: [
+      { id: "p1", at: [2000, 2900, 1500], tag: "note", text: "switch here" },
+      { id: "p2", at: [7500, 8000, 600], tag: "tight" },
+    ],
+  };
+  const text = JSON.stringify(doc);
+  await page.evaluate((text) => localStorage.setItem("cocaide.document.v1", JSON.stringify({ text, savedText: text })), text);
+  await page.reload();
+  await waitForRebuild(page);
+  await page.getByTestId("view-vr").click();
+  await expect.poll(async () => (await vr(page)).active).toBe(true);
+  const press = (id: string) => page.evaluate(`window.__cocaideViewport.vrPress(${JSON.stringify(id)})`);
+  // Facing away from the wall first: the pin is still seen from its own side, not from behind the wall.
+  await hook(page, (h) => (h as unknown as { vrStandAt(at: number[], heading: number): void }).vrStandAt([2000, 1000, 100], -90));
+  await press("nextPin");
+  await page.waitForTimeout(150);
+  let s = (await vr(page)).standing!;
+  expect(Math.abs(s.at[2] - 100)).toBeLessThan(20); // on the slab, not 1.5 m up at the pin's height
+  expect(s.at[1]).toBeLessThan(2900); // the wall's south side, where the pin is
+  expect(Math.hypot(s.at[0] - 2000, s.at[1] - 2900)).toBeGreaterThan(500);
+  expect(Math.hypot(s.at[0] - 2000, s.at[1] - 2900)).toBeLessThan(1100);
+  expect(Math.abs(((s.heading - 90 + 540) % 360) - 180)).toBeLessThan(10); // facing north, at it
+  await press("nextPin");
+  await page.waitForTimeout(150);
+  s = (await vr(page)).standing!;
+  expect(Math.abs(s.at[2] - 600)).toBeLessThan(20); // on the deck beside its pin
+  expect(Math.hypot(s.at[0] - 7500, s.at[1] - 8000)).toBeLessThan(1100);
+
+  // A measure started on the floor, then the hand swept about for a while: the GPU holds no more than at the start.
+  type Gpu = { gpu: { textures: number; geometries: number }; menu: boolean };
+  const st = () => page.evaluate("window.__cocaideViewport.vrState()") as Promise<Gpu>;
+  await hook(page, (h) => (h as unknown as { vrStandAt(at: number[], heading: number): void }).vrStandAt([5000, 5000, 100], 0));
+  await press("measure:points");
+  await device(page, "d.controllers.left.updateButtonValue('x-button', 1);");
+  await page.waitForTimeout(100);
+  await device(page, "d.controllers.left.updateButtonValue('x-button', 0);");
+  await expect.poll(async () => (await st()).menu).toBe(false);
+  await device(page, "const c = d.controllers.right; c.position.set(0.3, 1.2, -0.3); c.quaternion.set(-0.5, 0, 0, 0.866);");
+  await device(page, "d.controllers.right.updateButtonValue('trigger', 1);");
+  await page.waitForTimeout(150);
+  await device(page, "d.controllers.right.updateButtonValue('trigger', 0);");
+  await page.waitForTimeout(300);
+  let before = (await st()).gpu;
+  for (let k = 0; k < 20; k++) {
+    const a = -0.3 - (k % 5) * 0.03;
+    await device(page, `d.controllers.right.quaternion.set(${a}, ${(k % 3) * 0.05}, 0, ${Math.sqrt(1 - a * a - ((k % 3) * 0.05) ** 2)});`);
+    await page.waitForTimeout(40);
+    if (k === 2) before = (await st()).gpu; // the live line made (once) by now
+  }
+  const after = (await st()).gpu;
+  expect(after.textures).toBeLessThanOrEqual(before.textures);
+  expect(after.geometries).toBeLessThanOrEqual(before.geometries);
+  await hook(page, (h) => (h as unknown as { exitVr(): void }).exitVr());
+  await expect.poll(async () => (await vr(page)).active).toBe(false);
+
+  // At the desk: two moves proposed; Accept all makes both Move features in one go, the proposals gone.
+  const now = (await savedDocument(page)) as Record<string, unknown>;
+  now.vr = { moves: [
+    { id: "m1", body: "deck", move: [500, 0, 0], centre: [7500, 8000, 350] },
+    { id: "m2", body: "wall", move: [0, -200, 0], centre: [2000, 3000, 1400] },
+  ] };
+  const t2 = JSON.stringify(now);
+  await page.evaluate((text) => localStorage.setItem("cocaide.document.v1", JSON.stringify({ text, savedText: text })), t2);
+  await page.reload();
+  await waitForRebuild(page);
+  await page.getByTestId("vr-review-chip").click();
+  await page.getByTestId("vr-accept-all").click();
+  await expect.poll(async () => ((await savedDocument(page)) as { features: { id: string }[] }).features.filter((f) => f.id.startsWith("vr_move")).length).toBe(2);
+  expect("vr" in ((await savedDocument(page)) as object)).toBe(false);
+});

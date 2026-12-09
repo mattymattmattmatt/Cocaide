@@ -18,6 +18,9 @@ export interface VrReviewProps {
   onHidden(h: boolean): void;
   onAccept(id: string): void;
   onReject(id: string): void;
+  /** Every move at once, in one change (one undo step). */
+  onAcceptAll(): void;
+  onRejectAll(): void;
   onPinText(id: string, text: string): void;
   onPinDelete(id: string): void;
   /** Open from the start (the phone viewer's VR notes sheet). */
@@ -44,10 +47,10 @@ export function VrReview(p: VrReviewProps) {
             </label>
             {p.moves.length > 1 && (
               <span>
-                <button className="link" onClick={() => p.moves.forEach((m) => p.onAccept(m.id))} data-testid="vr-accept-all">
+                <button className="link" onClick={() => p.onAcceptAll()} data-testid="vr-accept-all">
                   Accept all moves
                 </button>{" "}
-                <button className="link" onClick={() => p.moves.forEach((m) => p.onReject(m.id))} data-testid="vr-reject-all">
+                <button className="link" onClick={() => p.onRejectAll()} data-testid="vr-reject-all">
                   Reject all
                 </button>
               </span>

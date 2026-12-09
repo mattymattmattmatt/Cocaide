@@ -39,46 +39,9 @@ export const VR_COLORS = { measure: "#ffc53d", hover: "#4fc3f7", glass: "rgba(16
  * coloured bar down its left. Its size is set by its writing, not its width: `unit` is how big a pixel of the canvas is
  * in whatever holds it (mm in the model, m in the room), so every card's writing is the same size.
  */
-export function cardSprite(value: string, caption: string, accent: string, unit: number): THREE.Sprite {
+export function cardSprite(value: string, caption: string, accent: string, unit: number, opts: { wrap?: number } = {}): THREE.Sprite {
   const c = document.createElement("canvas");
-  const g = c.getContext("2d")!;
-  const big = 64;
-  const small = 40;
-  const pad = 26;
-  const bar = 10;
-  const vf = `700 ${big}px system-ui, sans-serif`;
-  const cf = `500 ${small}px system-ui, sans-serif`;
-  g.font = vf;
-  const vw = g.measureText(value).width;
-  g.font = cf;
-  const cw = caption ? g.measureText(caption).width : 0;
-  c.width = Math.ceil(bar + pad * 2 + Math.max(vw, cw));
-  c.height = Math.ceil(pad * 1.5 + big + (caption ? small * 1.35 : 0));
-  const r = 22;
-  g.fillStyle = VR_COLORS.glass;
-  g.beginPath();
-  g.roundRect(0, 0, c.width, c.height, r);
-  g.fill();
-  g.strokeStyle = "rgba(255,255,255,0.10)";
-  g.lineWidth = 2;
-  g.stroke();
-  // The bar: the card's colour, down its left edge.
-  g.save();
-  g.beginPath();
-  g.roundRect(0, 0, c.width, c.height, r);
-  g.clip();
-  g.fillStyle = accent;
-  g.fillRect(0, 0, bar, c.height);
-  g.restore();
-  g.textBaseline = "alphabetic";
-  g.font = vf;
-  g.fillStyle = VR_COLORS.text;
-  g.fillText(value, bar + pad, pad * 0.75 + big * 0.86);
-  if (caption) {
-    g.font = cf;
-    g.fillStyle = VR_COLORS.dim;
-    g.fillText(caption, bar + pad, pad * 0.75 + big + small * 1.05);
-  }
+  drawCard(c, value, caption, accent, opts.wrap);
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = 4;
@@ -86,6 +49,106 @@ export function cardSprite(value: string, caption: string, accent: string, unit:
   s.scale.set(c.width * unit, c.height * unit, 1);
   s.renderOrder = 37;
   return s;
+}
+
+const CARD = { big: 64, small: 40, pad: 26, bar: 10, r: 22 };
+const cardFonts = { value: `700 ${CARD.big}px system-ui, sans-serif`, caption: `500 ${CARD.small}px system-ui, sans-serif` };
+
+/** The value's lines: wrapped to `wrap` pixels (at most four lines) when given, else one line. */
+function cardLines(g: CanvasRenderingContext2D, value: string, wrap?: number): string[] {
+  g.font = cardFonts.value;
+  return wrap ? wrapText(value, wrap, (t) => g.measureText(t).width, 4) : [value];
+}
+
+/** The card's size in canvas pixels for this writing. */
+function cardSize(g: CanvasRenderingContext2D, lines: string[], caption: string): { w: number; h: number } {
+  g.font = cardFonts.value;
+  const vw = Math.max(...lines.map((l) => g.measureText(l).width));
+  g.font = cardFonts.caption;
+  const cw = caption ? g.measureText(caption).width : 0;
+  const { big, small, pad, bar } = CARD;
+  return { w: Math.ceil(bar + pad * 2 + Math.max(vw, cw)), h: Math.ceil(pad * 1.5 + big + (lines.length - 1) * big * 1.15 + (caption ? small * 1.35 : 0)) };
+}
+
+/** Paint the card at (x, y) of a canvas already sized for it. */
+function paintCard(g: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, lines: string[], caption: string, accent: string): void {
+  const { big, small, pad, bar, r } = CARD;
+  g.fillStyle = VR_COLORS.glass;
+  g.beginPath();
+  g.roundRect(x, y, w, h, r);
+  g.fill();
+  g.strokeStyle = "rgba(255,255,255,0.10)";
+  g.lineWidth = 2;
+  g.stroke();
+  // The bar: the card's colour, down its left edge.
+  g.save();
+  g.beginPath();
+  g.roundRect(x, y, w, h, r);
+  g.clip();
+  g.fillStyle = accent;
+  g.fillRect(x, y, bar, h);
+  g.restore();
+  g.textBaseline = "alphabetic";
+  g.font = cardFonts.value;
+  g.fillStyle = VR_COLORS.text;
+  lines.forEach((l, i) => g.fillText(l, x + bar + pad, y + pad * 0.75 + big * 0.86 + i * big * 1.15));
+  if (caption) {
+    g.font = cardFonts.caption;
+    g.fillStyle = VR_COLORS.dim;
+    g.fillText(caption, x + bar + pad, y + pad * 0.75 + big + (lines.length - 1) * big * 1.15 + small * 1.05);
+  }
+}
+
+/** A card drawn on a canvas sized to it. */
+function drawCard(c: HTMLCanvasElement, value: string, caption: string, accent: string, wrap?: number): void {
+  const g = c.getContext("2d")!;
+  const lines = cardLines(g, value, wrap);
+  const { w, h } = cardSize(g, lines, caption);
+  c.width = w;
+  c.height = h;
+  paintCard(g, 0, 0, w, h, lines, caption, accent);
+}
+
+/**
+ * A card whose number changes every frame (the length while a measure is being drawn): one canvas, texture and sprite
+ * kept and painted again only when the writing changes, so nothing new is made (or left for the GPU to hold) each
+ * frame. The canvas is a fixed size; the card is drawn in its middle, the rest clear.
+ */
+export class LiveCard {
+  readonly sprite: THREE.Sprite;
+  private canvas = document.createElement("canvas");
+  private tex: THREE.CanvasTexture;
+  private text = "";
+
+  constructor(
+    private accent: string,
+    unit: number,
+  ) {
+    this.canvas.width = 720;
+    this.canvas.height = Math.ceil(CARD.pad * 1.5 + CARD.big);
+    this.tex = new THREE.CanvasTexture(this.canvas);
+    this.tex.colorSpace = THREE.SRGBColorSpace;
+    this.tex.anisotropy = 4;
+    this.sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.tex, depthTest: false, transparent: true }));
+    this.sprite.scale.set(this.canvas.width * unit, this.canvas.height * unit, 1);
+    this.sprite.renderOrder = 37;
+  }
+
+  set(value: string): void {
+    if (value === this.text) return;
+    this.text = value;
+    const g = this.canvas.getContext("2d")!;
+    const lines = [value];
+    const { w, h } = cardSize(g, lines, "");
+    const cw = Math.min(w, this.canvas.width);
+    g.clearRect(0, 0, this.canvas.width, this.canvas.height);
+    paintCard(g, (this.canvas.width - cw) / 2, 0, cw, Math.min(h, this.canvas.height), lines, "", this.accent);
+    this.tex.needsUpdate = true;
+  }
+
+  dispose(): void {
+    disposeSprite(this.sprite);
+  }
 }
 
 /**
@@ -143,6 +206,26 @@ export function pinSprite(kind: string, text: string, color: string, unit: numbe
 export function disposeSprite(s: THREE.Sprite): void {
   s.material.map?.dispose();
   s.material.dispose();
+}
+
+/**
+ * Objects drawn for VR's notes (measures, pins, glows, cards) taken away for good: out of the scene, and their
+ * geometry, materials and textures given back to the GPU (three keeps those until told, whatever the garbage collector
+ * does). Only for objects that own what they are drawn with.
+ */
+export function discard(objs: Iterable<THREE.Object3D>): void {
+  for (const root of objs) {
+    root.removeFromParent();
+    root.traverse((o) => {
+      const m = o as THREE.Mesh;
+      if ((o as THREE.Sprite).isSprite) return disposeSprite(o as THREE.Sprite);
+      m.geometry?.dispose();
+      for (const mat of [m.material ?? []].flat() as THREE.Material[]) {
+        (mat as THREE.MeshBasicMaterial).map?.dispose();
+        mat.dispose();
+      }
+    });
+  }
 }
 
 export interface PanelButton {

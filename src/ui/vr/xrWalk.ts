@@ -40,7 +40,7 @@ import { lightFor, siteFor, startTime, sunLines } from "./vrSun";
 import type { Vec3 } from "../../doc/types";
 import type { RebuildView } from "../../worker/protocol";
 import { centreOf, itemOfFace, itemOfMove, itemsOf, itemTriangles, itemUvs, type VrItem } from "./items";
-import { cardSprite, disposeSprite, Panel, pinSprite, textSprite, VR_COLORS } from "./vrText";
+import { cardSprite, discard, disposeSprite, LiveCard, Panel, pinSprite, textSprite, VR_COLORS } from "./vrText";
 import { scaledAbout, scaleText, startScale, twoHandPose, type HeldPose } from "./inspect";
 import type { VrPrefs } from "./vrPrefs";
 import { RayIndex } from "./rayIndex";
@@ -181,6 +181,14 @@ const LIFT_MAX = 3;
 const LIFT_DELAY = 0.25;
 const TURN_STEP = 10;
 
+/** The line drawn while a measure is started: kept and moved, not made again each frame. */
+interface LiveDim {
+  line: THREE.Line;
+  dot: THREE.Mesh;
+  card: LiveCard;
+}
+const liveObjs = (l: LiveDim): THREE.Object3D[] => [l.line, l.dot, l.card.sprite];
+
 export class XrWalk {
   private session: XRSession | null = null;
   private rig = new THREE.Group();
@@ -270,7 +278,8 @@ export class XrWalk {
   private pins: VrPin[] = [];
   private pinObjs = new Map<string, THREE.Object3D[]>();
   private measures: Measure[] = [];
-  private measuring: { a: Vec3; marker: THREE.Object3D; live: THREE.Object3D[]; pressedAt: number } | null = null;
+  /** A measure started: its first point, and the line to where you point now (made once, moved each frame). */
+  private measuring: { a: Vec3; marker: THREE.Object3D; live: LiveDim | null; pressedAt: number } | null = null;
   private undo: Undo[] = [];
   private pinCursor = -1;
   private menu: Panel;
@@ -488,11 +497,11 @@ export class XrWalk {
       p.ghost.removeFromParent();
     }
     this.placed.clear();
-    for (const objs of this.pinObjs.values()) for (const o of objs) o.removeFromParent();
+    for (const objs of this.pinObjs.values()) discard(objs);
     this.pinObjs.clear();
-    for (const m of this.measures) for (const o of m.objs) o.removeFromParent();
+    for (const m of this.measures) discard(m.objs);
     this.measures = [];
-    if (this.measuring) for (const o of [this.measuring.marker, ...this.measuring.live]) o.removeFromParent();
+    if (this.measuring) this.dropMeasuring();
     this.measuring = null;
     this.faceFirst = null;
     this.clearFaceHover();
@@ -647,7 +656,9 @@ export class XrWalk {
       if (h) {
         pts.push(h.point.clone());
         const n = h.face ? h.face.normal.clone().transformDirection(h.object.matrixWorld) : UP;
-        if (Math.abs(n.dot(UP)) > 0.7 && (small || h.point.y < o.y + 0.5)) this.hit = h.point.clone();
+        // Level, met coming down (whichever way its triangles wind): a floor or a top. Met going up, it is the underside
+        // of something (a wall cabinet, a shelf), not somewhere to stand.
+        if (Math.abs(n.dot(UP)) > 0.7 && seg.y < 0 && (small || h.point.y < o.y + 0.5)) this.hit = h.point.clone();
         break;
       }
       pts.push(q);
@@ -1109,7 +1120,7 @@ export class XrWalk {
   private measureDown(c: Controller): void {
     const at = this.measurePoint(c);
     if (!at) return;
-    if (!this.measuring) this.measuring = { a: at, marker: this.dot(at), live: [], pressedAt: performance.now() };
+    if (!this.measuring) this.measuring = { a: at, marker: this.dot(at), live: null, pressedAt: performance.now() };
     else this.finishMeasure(at);
     this.pulse(c.hand, 0.2, 15);
   }
@@ -1124,8 +1135,7 @@ export class XrWalk {
 
   private finishMeasure(b: Vec3): void {
     const m = this.measuring!;
-    for (const o of [m.marker, ...m.live]) o.removeFromParent();
-    this.measuring = null;
+    this.dropMeasuring();
     if (Math.hypot(b[0] - m.a[0], b[1] - m.a[1], b[2] - m.a[2]) < 1) return;
     this.measures.push({ a: m.a, b, objs: this.dimension(m.a, b) });
     this.undo.push({ kind: "measure" });
@@ -1133,10 +1143,47 @@ export class XrWalk {
 
   /** While a measure is started: the line to where you point, with its length. */
   private liveMeasure(c: Controller): void {
-    if (!this.measuring) return;
-    for (const o of this.measuring.live) o.removeFromParent();
+    const m = this.measuring;
+    if (!m) return;
     const at = this.measurePoint(c);
-    this.measuring.live = at ? this.dimension(this.measuring.a, at) : [];
+    if (!at) {
+      if (m.live) for (const o of liveObjs(m.live)) o.visible = false;
+      return;
+    }
+    if (!m.live) {
+      const line = new THREE.Line(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: 0xffc53d, depthTest: false }));
+      line.geometry.setAttribute("position", new THREE.BufferAttribute(new Float32Array(6), 3));
+      line.renderOrder = 33;
+      line.frustumCulled = false;
+      this.notesGroup.add(line);
+      const card = new LiveCard(VR_COLORS.measure, 0.85);
+      card.sprite.center.set(0.5, -0.25);
+      card.sprite.userData.card = true;
+      this.notesGroup.add(this.sized(card.sprite));
+      m.live = { line, dot: this.dot(at), card };
+    }
+    const { line, dot, card } = m.live;
+    const pos = line.geometry.getAttribute("position") as THREE.BufferAttribute;
+    pos.setXYZ(0, ...m.a);
+    pos.setXYZ(1, ...at);
+    pos.needsUpdate = true;
+    dot.position.set(...at);
+    card.sprite.position.set((m.a[0] + at[0]) / 2, (m.a[1] + at[1]) / 2, (m.a[2] + at[2]) / 2);
+    card.set(mm(Math.hypot(at[0] - m.a[0], at[1] - m.a[1], at[2] - m.a[2])));
+    for (const o of liveObjs(m.live)) o.visible = true;
+  }
+
+  /** The measure being drawn, gone (finished, undone or left): its first dot and the live line, given back. */
+  private dropMeasuring(): void {
+    const m = this.measuring;
+    if (!m) return;
+    this.measuring = null;
+    discard([m.marker]);
+    if (m.live) {
+      discard([m.live.line, m.live.dot]);
+      m.live.card.sprite.removeFromParent();
+      m.live.card.dispose();
+    }
   }
 
   // Faces: point at a face to see what it is; click it, then another, for what they are to each other.
@@ -1188,11 +1235,7 @@ export class XrWalk {
 
   private clearFaceHover(): void {
     if (!this.faceHover) return;
-    for (const o of [...this.faceHover.objs, this.faceHover.label]) {
-      o.removeFromParent();
-      if ((o as THREE.Sprite).isSprite) disposeSprite(o as THREE.Sprite);
-      else (o as THREE.Mesh).geometry?.dispose();
-    }
+    discard([...this.faceHover.objs, this.faceHover.label]);
     this.faceHover = null;
   }
 
@@ -1332,7 +1375,7 @@ export class XrWalk {
       const text = t.text.trim();
       if (text) p.text = text;
       else delete p.text;
-      for (const o of this.pinObjs.get(p.id) ?? []) o.removeFromParent();
+      discard(this.pinObjs.get(p.id) ?? []);
       this.drawPin(p);
       this.say(text ? `Note: ${text.length > 40 ? `${text.slice(0, 40)}…` : text}` : "Pinned: Note");
     }
@@ -1344,12 +1387,12 @@ export class XrWalk {
     if (!u) return void this.say("Nothing to undo");
     if (u.kind === "pin") {
       this.pins = this.pins.filter((p) => p.id !== u.id);
-      for (const o of this.pinObjs.get(u.id) ?? []) o.removeFromParent();
+      discard(this.pinObjs.get(u.id) ?? []);
       this.pinObjs.delete(u.id);
       this.say("Pin taken back");
     } else if (u.kind === "measure") {
       const m = this.measures.pop();
-      for (const o of m?.objs ?? []) o.removeFromParent();
+      discard(m?.objs ?? []);
       this.faceFirst = null;
       this.say("Measure taken back");
     } else {
@@ -1362,7 +1405,7 @@ export class XrWalk {
     }
   }
 
-  /** Teleport to the next pin (dropped now or before), standing a metre short of it. */
+  /** Teleport to the next pin (dropped now or before): on the floor a metre or so from it, on its open side, facing it. */
   private nextPin(): void {
     const all = [...this.host.notes().pins, ...this.pins];
     if (!all.length) return void this.say("No pins yet");
@@ -1370,12 +1413,67 @@ export class XrWalk {
     const p = all[this.pinCursor];
     this.leaveDollhouse();
     this.lift = 0;
-    const head = this.head();
-    const yaw = this.rig.rotation.y;
-    const fwd = new THREE.Vector3(0, 0, -1).applyAxisAngle(UP, this.headYaw());
-    const target = toXr(p.at).applyAxisAngle(UP, yaw).sub(fwd.multiplyScalar(1));
-    this.rig.position.set(head.x - target.x, -target.y, head.z - target.z);
+    const { at, floor } = this.standNear(p.at);
+    this.standFacing([at[0], at[1], floor], p.at);
     this.say(`${PIN_WORDS[p.tag]}${p.text ? `: ${p.text}` : ""} (${this.pinCursor + 1} of ${all.length})`);
+  }
+
+  /**
+   * Where to stand to look at a point of the model (mm): up to a metre from it across the floor, on the side with room
+   * (the way you are now first, then round in eighths: a pin on a wall is seen from the room it was dropped from, not
+   * from behind the wall), and the floor there (under the point's height: a pin on a ceiling stands you in the room
+   * below it, not on the roof).
+   */
+  standNear(p: Vec3): { at: [number, number]; floor: number } {
+    this.zup.updateWorldMatrix(true, true);
+    const world = (q: Vec3) => this.zup.localToWorld(new THREE.Vector3(...q));
+    const here = this.toModel(this.head());
+    const toYou = Math.atan2(here[1] - p[1], here[0] - p[0]);
+    const z = p[2] + 150;
+    let best = { a: toYou, room: -1 };
+    for (let k = 0; k < 8; k++) {
+      const a = toYou + (k % 2 ? 1 : -1) * Math.ceil(k / 2) * (Math.PI / 4);
+      const d: Vec3 = [Math.cos(a), Math.sin(a), 0];
+      const from = world([p[0] + d[0] * 20, p[1] + d[1] * 20, z]);
+      const dir = world([p[0] + d[0] * 1020, p[1] + d[1] * 1020, z]).sub(from);
+      const len = dir.length();
+      const h = this.rayHit(from, dir.normalize(), len * 1.3, true);
+      const room = h ? (h.distance / len) * 1000 : 1300;
+      if (room > best.room) best = { a, room };
+      if (room >= 900) break;
+    }
+    const dist = Math.max(250, Math.min(1000, best.room - 300));
+    const at: [number, number] = [p[0] + Math.cos(best.a) * dist, p[1] + Math.sin(best.a) * dist];
+    return { at, floor: this.floorUnder(at, p[2]) ?? p[2] };
+  }
+
+  /** The highest floor (an upward face) at a point of the plan no higher than `below` (mm), if there is one. */
+  private floorUnder(at: [number, number], below: number): number | null {
+    let top = below + 200;
+    for (let k = 0; k < 6; k++) {
+      const from = this.zup.localToWorld(new THREE.Vector3(at[0], at[1], top));
+      const to = this.zup.localToWorld(new THREE.Vector3(at[0], at[1], top - 8000));
+      const dir = to.sub(from);
+      const h = this.rayHit(from, dir.clone().normalize(), dir.length());
+      if (!h) return null;
+      const z = this.toModel(h.point)[2];
+      const n = h.face ? h.face.normal.clone().transformDirection(h.object.matrixWorld) : UP;
+      if (z <= below + 20 && n.dot(UP) > 0.7) return z;
+      top = z - 5;
+    }
+    return null;
+  }
+
+  /** Stand at a point of the model (mm, its floor's height), turned to look towards another, full size. */
+  private standFacing(stand: Vec3, look: Vec3): void {
+    const head = this.head();
+    const d = toXr([look[0] - stand[0], look[1] - stand[1], 0]);
+    const yaw = d.lengthSq() > 1e-9 ? this.headYaw() - Math.atan2(-d.x, -d.z) : this.rig.rotation.y;
+    this.rig.rotation.set(0, yaw, 0);
+    this.rig.scale.setScalar(1);
+    const q = toXr(stand).applyAxisAngle(UP, yaw);
+    this.rig.position.set(head.x - q.x, -q.y, head.z - q.z);
+    this.rig.updateMatrixWorld(true);
   }
 
   // ------------------------------------------------------------------ inspecting a part
@@ -1946,7 +2044,7 @@ export class XrWalk {
       this.say(this.measureMode === "faces" ? "Measure faces: point at one to see it, click two for the gap" : "Measure points: click two points");
     } else if (id === "snap") this.snap = !this.snap;
     else if (id === "clearMeasures") {
-      for (const m of this.measures) for (const o of m.objs) o.removeFromParent();
+      for (const m of this.measures) discard(m.objs);
       this.measures = [];
       this.faceFirst = null;
       this.undo = this.undo.filter((u) => u.kind !== "measure");
@@ -1994,7 +2092,7 @@ export class XrWalk {
     for (const c of this.controllers) out.push(c.grip, c.arc);
     if (this.toast) out.push(this.toast);
     if (this.faceHover) out.push(...this.faceHover.objs, this.faceHover.label);
-    if (this.measuring) out.push(this.measuring.marker, ...this.measuring.live);
+    if (this.measuring) out.push(this.measuring.marker, ...(this.measuring.live ? liveObjs(this.measuring.live) : []));
     if (!this.cam.notes) {
       for (const objs of this.pinObjs.values()) out.push(...objs);
       for (const m of this.measures) out.push(...m.objs);
@@ -2522,6 +2620,8 @@ export class XrWalk {
       dollhouse: !!this.dollhouse,
       /** Soft shading: on, built (the field's cells and cell size, mm), how long it took, how many times. */
       ao: { on: this.ao.on, ready: !!this.ao.field, building: this.ao.building, cells: this.ao.field ? this.ao.field.dims.reduce((a, b) => a * b, 1) : 0, cell: Math.round(this.ao.field?.cell ?? 0), ms: this.ao.ms, builds: this.ao.builds, ...this.ao.info() },
+      /** What the GPU holds for the page (three's count of textures and geometries): steady while you measure. */
+      gpu: { textures: this.host.renderer.info.memory.textures, geometries: this.host.renderer.info.memory.geometries },
       /** How far the right stick has lifted you (mm; negative: lowered). */
       lift: Math.round(this.lift * 1000),
       measures: this.measures.map((m) => Math.round(Math.hypot(m.b[0] - m.a[0], m.b[1] - m.a[1], m.b[2] - m.a[2]))),

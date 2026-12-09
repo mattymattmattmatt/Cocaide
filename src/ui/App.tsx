@@ -43,7 +43,7 @@ import { AskPopover } from "./ask/AskPopover";
 import { AskSettingsDialog, type SettingsTab } from "./ask/AskSettingsDialog";
 import { useVrPrefs } from "./vr/vrPrefs";
 import type { VrViewProps } from "./vr/types";
-import { acceptMove, vrNotesOf, vrStartOf, vrSunOf, withNotes, type VrMove, type VrPin, type VrSettings } from "../doc/vr";
+import { acceptMove, acceptMoves, vrNotesOf, vrStartOf, vrSunOf, withNotes, type VrMove, type VrPin, type VrSettings } from "../doc/vr";
 import { VrReview } from "./vr/VrReview";
 import { PhotoGallery } from "./photos/PhotoGallery";
 import { usePhotos } from "./photos/usePhotos";
@@ -962,7 +962,16 @@ export function App() {
         d.replaceDoc(r.doc as RawDocument);
         setNotice({ kind: r.note ? "error" : "info", text: `Accepted: a Move feature now moves it in the model (undo takes it back).${r.note ? ` Note: ${r.note}.` : ""}` });
       }}
+      onAcceptAll={() => {
+        if (!doc) return;
+        const r = acceptMoves(doc as Record<string, unknown>, vrNotes.moves.map((m) => m.id));
+        if (r.doc !== doc) d.replaceDoc(r.doc as RawDocument);
+        const bad = r.errors.length ? ` ${r.errors.length} could not be accepted: ${r.errors.join("; ")}.` : "";
+        const note = r.notes.length ? ` Note: ${r.notes.join("; ")}.` : "";
+        setNotice({ kind: bad || note ? "error" : "info", text: `Accepted ${vrNotes.moves.length - r.errors.length} move${vrNotes.moves.length - r.errors.length === 1 ? "" : "s"}: Move features now move them in the model (one undo takes them all back).${bad}${note}` });
+      }}
       onReject={(id) => setVrNotes(vrNotes.pins, vrNotes.moves.filter((m) => m.id !== id))}
+      onRejectAll={() => setVrNotes(vrNotes.pins, [])}
       onPinText={(id, text) => setVrNotes(vrNotes.pins.map((p) => (p.id === id ? { ...p, ...(text ? { text } : {}), ...(text ? {} : { text: undefined }) } : p)).map((p) => (p.text === undefined ? (({ text: _t, ...rest }) => rest)(p) : p)), vrNotes.moves)}
       onPinDelete={(id) => setVrNotes(vrNotes.pins.filter((p) => p.id !== id), vrNotes.moves)}
     />
