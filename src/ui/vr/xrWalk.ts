@@ -46,7 +46,7 @@ import { canRecord, clock, VOICE_MAX_S, VoiceNote } from "./voiceNote";
 import { shootPano, withPanoXmp } from "./pano";
 import { MAP_SIZE, planRect, WristMap, type PlanRect } from "./wristMap";
 import { setVrPrefs } from "./vrPrefs";
-import { handAsController, HandView } from "./hands";
+import { addHandMesh, handAsController, handMeshShown, HandView } from "./hands";
 import { dropDrawCopy, hideInCopy, makeDrawCopy, type DrawCopy } from "./drawCopy";
 import type { Vec3 } from "../../doc/types";
 import type { RebuildView } from "../../worker/protocol";
@@ -627,6 +627,10 @@ export class XrWalk {
       const handView = new HandView();
       scene.add(grip, arc, handSpace, handView.mesh);
       const c: Controller = { grip, ray, arc, knob, hand: i === 0 ? "left" : "right", handSpace, handView };
+      // The hand drawn as a hand (a skinned mesh on its joints), the balls only until it has loaded.
+      addHandMesh(handSpace, () => {
+        handView.balls = false;
+      });
       grip.addEventListener("connected", (e) => {
         const h = (e as unknown as { data: XRInputSource }).data.handedness;
         if (h === "left" || h === "right") c.hand = h;
@@ -665,7 +669,8 @@ export class XrWalk {
           : `${tool} · A undo`;
     c.hint = cardSprite(words, "", c.hand === "left" ? VR_COLORS.hover : VR_COLORS.measure, 0.00022);
     // Holding the camera, the words go under the hand, clear of its screen.
-    c.hint.position.set(0, this.tool === "camera" && c.hand === "right" ? -0.045 : 0.05, 0.02);
+    // A bare hand's ray starts at the pinch: the words go higher, clear of the fingers.
+    c.hint.position.set(0, this.tool === "camera" && c.hand === "right" && !c.bare ? -0.045 : c.bare ? 0.12 : 0.05, 0.02);
     c.grip.add(c.hint);
   }
 
@@ -2294,7 +2299,7 @@ export class XrWalk {
   /** What a photo leaves out: hands, rays, the menu, labels, handles; pins and measures unless asked. */
   private photoHides(): THREE.Object3D[] {
     const out: THREE.Object3D[] = [this.target, this.vignette, this.pointer, this.menuDot, this.menu.mesh, this.gizmo, this.map.group];
-    for (const c of this.controllers) out.push(c.grip, c.arc, ...(c.handView ? [c.handView.mesh] : []));
+    for (const c of this.controllers) out.push(c.grip, c.arc, ...(c.handView ? [c.handView.mesh] : []), ...(c.handSpace ? [c.handSpace] : []));
     if (this.toast) out.push(this.toast);
     if (this.faceHover) out.push(...this.faceHover.objs, this.faceHover.label);
     if (this.measuring) out.push(this.measuring.marker, ...(this.measuring.live ? liveObjs(this.measuring.live) : []));
@@ -2702,7 +2707,7 @@ export class XrWalk {
       }
     }
     // A hand no longer tracked (lost, or the controller picked up again): its balls go.
-    for (const c of this.controllers) if (!seen.has(c.hand) && c.handView?.mesh.visible) c.handView.update(null);
+    for (const c of this.controllers) if (!seen.has(c.hand) && c.handView?.joints) c.handView.update(null);
     if (this.falling && !walking && !this.inspecting && !this.dollhouse) this.followFloor();
     if (this.carry) this.drag();
     if (this.turning) this.dragTurn();
@@ -2851,7 +2856,7 @@ export class XrWalk {
       said: this.said,
       hands: Object.fromEntries((["left", "right"] as const).map((h) => {
         const c = this.controller(h);
-        return [h, { bare: !!c?.bare, fist: !!c?.handView?.fist, joints: c?.handView?.mesh.visible ? c.handView.mesh.count : 0 }];
+        return [h, { bare: !!c?.bare, fist: !!c?.handView?.fist, joints: c?.handView?.joints ?? 0, mesh: handMeshShown(c?.handSpace), balls: !!c?.handView?.mesh.visible }];
       })),
       map: { shown: this.map.group.visible, onIt: !!this.mapAt, rect: this.planBox, menuOnHand: !!this.menu.mesh.parent && this.menu.mesh.parent !== this.host.scene },
       finishes: [...this.finished.entries()].map(([key, f]) => ({ key, color: f.look.color, fresh: f.fresh, skin: !!f.skin?.parent })),

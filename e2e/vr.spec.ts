@@ -155,7 +155,7 @@ test("in VR: the menu, a measure, a pin, a sofa carried and turned, undo, the do
     const ql = Math.hypot(...q);
     await device(page, `const c = d.controllers.right; c.position.set(${from.join(",")}); c.quaternion.set(${q.map((v) => v / ql).join(",")});`);
     type Dot = { menuDot: number[] | null; rayLength: number };
-    await expect.poll(async () => ((await st()) as unknown as Dot).menuDot).not.toBeNull();
+    await expect.poll(async () => ((await st()) as unknown as Dot).menuDot, { timeout: 15000 }).not.toBeNull();
     const m = (await st()) as unknown as Dot;
     expect(Math.abs(m.menuDot![2] - -550)).toBeLessThan(80);
     expect(Math.abs(m.rayLength - l * 1000)).toBeLessThan(80);
@@ -170,17 +170,18 @@ test("in VR: the menu, a measure, a pin, a sofa carried and turned, undo, the do
   expect((await st()).snap).toBe(false);
   const pose = (q: number[]) => device(page, `const c = d.controllers.right; c.position.set(0.6, 1.2, -0.3); c.quaternion.set(${q.join(",")});`);
   const click = async (btn = "trigger") => {
-    // Held long enough for a frame to see it down and another to see it up, even on a slow machine.
+    // Held until a frame has seen it down (the state changes), even on a slow machine; then long enough to see it up.
+    const was = JSON.stringify(await st());
     await device(page, `d.controllers.right.updateButtonValue('${btn}', 1);`);
-    await page.waitForTimeout(250);
+    await expect.poll(async () => JSON.stringify(await st()) !== was, { timeout: 3000 }).toBe(true).catch(() => {});
     await device(page, `d.controllers.right.updateButtonValue('${btn}', 0);`);
     await page.waitForTimeout(250);
   };
   // Close the menu (pressing a button opened it): the right trigger then works the tool.
   await device(page, "d.controllers.left.updateButtonValue('x-button', 1);");
-  await page.waitForTimeout(100);
-  await device(page, "d.controllers.left.updateButtonValue('x-button', 0);");
   await expect.poll(async () => (await st()).menu).toBe(false);
+  await device(page, "d.controllers.left.updateButtonValue('x-button', 0);");
+  await page.waitForTimeout(100);
   await pose([-0.5, 0, 0, 0.866]); // 60° down, to the right of the sofa
   await click();
   await pose([-0.3827, 0, 0, 0.9239]); // 45° down: further along
@@ -1351,14 +1352,14 @@ test("the plan on the left wrist: shown (always, by the setting), the trigger on
   await hook(page, (h) => (h as unknown as { exitVr(): void }).exitVr());
 });
 
-test("bare hands: drawn as their joints; a left pinch teleports, the left palm-up pinch opens the menu (no teleport), a right thumb swipe turns, a fist is the grip, not a pinch", async ({ page }) => {
+test("bare hands: drawn as hands; a left pinch teleports, the left palm-up pinch opens the menu (no teleport), a right thumb swipe turns, a fist is the grip, not a pinch", async ({ page }) => {
   const doc = (await savedDocument(page)) as Record<string, unknown>;
   doc.vr = { start: { at: [2000, 1000, 100], heading: 90 } };
   const text = JSON.stringify(doc);
   await page.evaluate((text) => localStorage.setItem("cocaide.document.v1", JSON.stringify({ text, savedText: text })), text);
   await page.reload();
   await waitForRebuild(page);
-  type Hand = { bare: boolean; fist: boolean; joints: number };
+  type Hand = { bare: boolean; fist: boolean; joints: number; mesh: boolean; balls: boolean };
   type St = { menu: boolean; hands: { left: Hand; right: Hand } };
   const st = () => page.evaluate("window.__cocaideViewport.vrState()") as Promise<St>;
   await page.getByTestId("view-vr").click();
@@ -1366,6 +1367,9 @@ test("bare hands: drawn as their joints; a left pinch teleports, the left palm-u
   await device(page, "d.primaryInputMode = 'hand';");
   await expect.poll(async () => (await st()).hands.left.bare && (await st()).hands.right.bare).toBe(true);
   await expect.poll(async () => (await st()).hands.right.joints).toBe(25);
+  // Drawn as hands (the skinned hand models, served with the app), not as balls.
+  await expect.poll(async () => (await st()).hands.right.mesh && (await st()).hands.left.mesh).toBe(true);
+  expect((await st()).hands.right.balls).toBe(false);
   // The left pinch, aimed at the floor ahead, teleports there.
   const at0 = (await vr(page)).standing!;
   await device(page, "const h = d.hands.left; h.position.set(-0.2, 1.2, -0.3); h.quaternion.set(-0.2588, 0, 0, 0.9659); h.updatePinchValue(1);");

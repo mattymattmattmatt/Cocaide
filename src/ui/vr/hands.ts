@@ -12,6 +12,75 @@
 // and so is the pinch when a browser gives a hand no gamepad.
 
 import * as THREE from "three";
+import { XRHandModelFactory } from "three/addons/webxr/XRHandModelFactory.js";
+
+/** Where the hand models are served (bundled with the app, so VR needs no other site): the WebXR generic hands, MIT. */
+export const HAND_MODEL_PATH = `${import.meta.env?.BASE_URL ?? "/"}vr/hands/`;
+
+/**
+ * The look of a hand, as the headset draws its own: pale and a little see-through, its edges lit (a soft rim, brighter
+ * where the surface turns away from you), so it reads as your hand without hiding what it points at. It is drawn
+ * first-depth (it hides its own far side), and casts no shadow.
+ */
+export function handMaterial(): THREE.MeshLambertMaterial {
+  const m = new THREE.MeshLambertMaterial({ color: 0xc9ced6, emissive: 0x1a1d22, transparent: true, opacity: 0.72 });
+  m.onBeforeCompile = (shader) => {
+    shader.fragmentShader = shader.fragmentShader.replace(
+      "#include <opaque_fragment>",
+      `float handRim = pow(1.0 - abs(dot(normalize(normal), normalize(vViewPosition))), 2.2);
+outgoingLight = mix(outgoingLight, vec3(0.93, 0.96, 1.0), handRim * 0.85);
+diffuseColor.a = clamp(diffuseColor.a + handRim * 0.3, 0.0, 1.0);
+#include <opaque_fragment>`,
+    );
+  };
+  m.customProgramCacheKey = () => "cocaide-hand";
+  return m;
+}
+
+let factory: XRHandModelFactory | null = null;
+let material: THREE.MeshLambertMaterial | null = null;
+
+/**
+ * Gives an XR hand space its skinned hand mesh (once: the model follows the hand's joints from then on, and comes and
+ * goes as the hand is tracked). `onReady` is called when a model has loaded; until then (or if it can't load) the
+ * joints are drawn as balls instead.
+ */
+export function addHandMesh(space: THREE.Group, onReady: () => void): void {
+  if (space.userData.cocaideHandMesh) return;
+  space.userData.cocaideHandMesh = true;
+  if (!factory) {
+    factory = new XRHandModelFactory(null, (object: THREE.Object3D) => {
+      material ??= handMaterial();
+      object.traverse((o) => {
+        if ((o as THREE.SkinnedMesh).isSkinnedMesh) {
+          const mesh = o as THREE.SkinnedMesh;
+          mesh.material = material!;
+          mesh.castShadow = false;
+          mesh.receiveShadow = false;
+          mesh.renderOrder = 5;
+          // Each space's own model says it is ready.
+          let p: THREE.Object3D | null = mesh;
+          while (p && !p.userData.cocaideHandReady) p = p.parent;
+          (p?.userData.cocaideHandReady as (() => void) | undefined)?.();
+        }
+      });
+    });
+    factory.setPath(HAND_MODEL_PATH);
+  }
+  const model = factory.createHandModel(space, "mesh");
+  model.userData.cocaideHandReady = onReady;
+  space.add(model);
+}
+
+/** Whether a hand space shows a loaded hand mesh now. */
+export function handMeshShown(space: THREE.Group | undefined): boolean {
+  if (!space?.visible) return false;
+  let found = false;
+  space.traverse((o) => {
+    if ((o as THREE.SkinnedMesh).isSkinnedMesh) found = true;
+  });
+  return found;
+}
 
 /** The hand gamepad as the Quest browser reports it: the pinch on 0, the palm-up pinch on 4, then thumb swipes and a tap. */
 export const HAND_BUTTONS = { pinch: 0, menu: 4, swipeLeft: 5, swipeRight: 6, swipeForward: 7, swipeBack: 8, tap: 9 } as const;
@@ -76,6 +145,10 @@ export class HandView {
   readonly mesh: THREE.InstancedMesh;
   fist = false;
   pinch = false;
+  /** Joints tracked now. */
+  joints = 0;
+  /** Draw the joints as balls (until the hand's mesh has loaded, or if it can't). */
+  balls = true;
   private readonly m = new THREE.Matrix4();
   private readonly p = new THREE.Vector3();
   private readonly q = new THREE.Quaternion();
@@ -101,9 +174,11 @@ export class HandView {
       this.mesh.setMatrixAt(n++, this.m.compose(this.p, this.q, this.s));
     }
     this.mesh.count = n;
-    this.mesh.visible = !!space?.visible && n > 0;
+    const tracked = !!space?.visible && n > 0;
+    this.joints = tracked ? n : 0;
+    this.mesh.visible = tracked && this.balls;
     this.mesh.instanceMatrix.needsUpdate = true;
-    if (!joints || !this.mesh.visible) {
+    if (!joints || !tracked) {
       this.fist = this.pinch = false;
       return;
     }
