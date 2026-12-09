@@ -1349,6 +1349,22 @@ test("the plan on the left wrist: shown (always, by the setting), the trigger on
   await press("menuHand");
   await expect.poll(async () => (await st()).map.menuOnHand).toBe(false);
   expect((await st()).menu).toBe(true);
+  // Settings in the menu: the plan off (gone from the wrist), the hand labels off; kept as the desk keeps them.
+  await press("settings");
+  await press("set:map:off");
+  await press("set:hints");
+  await press("set:turn:45");
+  const prefs = JSON.parse((await page.evaluate(() => localStorage.getItem("cocaide.vrPrefs.v1"))) ?? "{}");
+  expect(prefs).toMatchObject({ wristMap: "off", hints: false, snapTurn: 45 });
+  await press("settings:back");
+  await press("set:menu:hand");
+  await expect.poll(async () => (await st()).map.menuOnHand).toBe(true);
+  await press("set:menu:float");
+  await device(page, "d.controllers.left.updateButtonValue('x-button', 1);");
+  await expect.poll(async () => (await st()).menu).toBe(false);
+  await device(page, "d.controllers.left.updateButtonValue('x-button', 0);");
+  expect((await st()).map.shown).toBe(false);
+  expect(((await st()) as unknown as { hands: { left: { label: boolean } } }).hands.left.label).toBe(false);
   await hook(page, (h) => (h as unknown as { exitVr(): void }).exitVr());
 });
 
@@ -1359,7 +1375,7 @@ test("bare hands: drawn as hands; a left pinch teleports, the left palm-up pinch
   await page.evaluate((text) => localStorage.setItem("cocaide.document.v1", JSON.stringify({ text, savedText: text })), text);
   await page.reload();
   await waitForRebuild(page);
-  type Hand = { bare: boolean; fist: boolean; joints: number; mesh: boolean; balls: boolean };
+  type Hand = { bare: boolean; fist: boolean; joints: number; mesh: boolean; balls: boolean; cone: boolean; label: boolean };
   type St = { menu: boolean; hands: { left: Hand; right: Hand } };
   const st = () => page.evaluate("window.__cocaideViewport.vrState()") as Promise<St>;
   await page.getByTestId("view-vr").click();
@@ -1369,7 +1385,8 @@ test("bare hands: drawn as hands; a left pinch teleports, the left palm-up pinch
   await expect.poll(async () => (await st()).hands.right.joints).toBe(25);
   // Drawn as hands (the skinned hand models, served with the app), not as balls.
   await expect.poll(async () => (await st()).hands.right.mesh && (await st()).hands.left.mesh).toBe(true);
-  expect((await st()).hands.right.balls).toBe(false);
+  // Nothing of the controllers: no balls, no cones, no button labels.
+  for (const h of [(await st()).hands.left, (await st()).hands.right]) expect([h.balls, h.cone, h.label]).toEqual([false, false, false]);
   // The left pinch, aimed at the floor ahead, teleports there.
   const at0 = (await vr(page)).standing!;
   await device(page, "const h = d.hands.left; h.position.set(-0.2, 1.2, -0.3); h.quaternion.set(-0.2588, 0, 0, 0.9659); h.updatePinchValue(1);");
@@ -1404,5 +1421,61 @@ test("bare hands: drawn as hands; a left pinch teleports, the left palm-up pinch
   // The controllers picked up again: back to buttons, the hands' balls gone.
   await device(page, "d.primaryInputMode = 'controller';");
   await expect.poll(async () => (await st()).hands.right.bare || (await st()).hands.right.joints > 0).toBe(false);
+  await hook(page, (h) => (h as unknown as { exitVr(): void }).exitVr());
+});
+
+test("a spoken pin left by someone before you: point at it, the trigger plays the recording; again stops it", async ({ page }) => {
+  // Half a second of quiet as a WAV: a real recording to play.
+  const rate = 8000;
+  const n = rate / 2;
+  const wav = Buffer.alloc(44 + n);
+  wav.write("RIFF", 0);
+  wav.writeUInt32LE(36 + n, 4);
+  wav.write("WAVEfmt ", 8);
+  wav.writeUInt32LE(16, 16);
+  wav.writeUInt16LE(1, 20);
+  wav.writeUInt16LE(1, 22);
+  wav.writeUInt32LE(rate, 24);
+  wav.writeUInt32LE(rate, 28);
+  wav.writeUInt16LE(1, 32);
+  wav.writeUInt16LE(8, 34);
+  wav.write("data", 36);
+  wav.writeUInt32LE(n, 40);
+  wav.fill(128, 44);
+  const doc = (await savedDocument(page)) as Record<string, unknown>;
+  doc.vr = { start: { at: [3000, 3000, 100], heading: 90 }, pins: [{ id: "pin-said", at: [3000, 5500, 100], tag: "note", text: "Window here", audio: `data:audio/wav;base64,${wav.toString("base64")}` }] };
+  const text = JSON.stringify(doc);
+  await page.evaluate((text) => localStorage.setItem("cocaide.document.v1", JSON.stringify({ text, savedText: text })), text);
+  await page.reload();
+  await waitForRebuild(page);
+  type St = { audio: { at: string | null; playing: string | null }; said: string };
+  const st = () => page.evaluate("window.__cocaideViewport.vrState()") as Promise<St>;
+  await page.getByTestId("view-vr").click();
+  await expect.poll(async () => (await vr(page)).active).toBe(true);
+  // The right hand pointed at the pin's head.
+  const w = (await page.evaluate(`window.__cocaideViewport.vrWorldOf([3000, 5500, 570])`)) as number[];
+  const from = [0.3, 1.2, -0.3];
+  const d = w.map((x, i) => x - from[i]);
+  const l = Math.hypot(...d);
+  const b = d.map((x) => x / l);
+  const q = [b[1], -b[0], 0, 1 - b[2]];
+  const ql = Math.hypot(...q);
+  await device(page, `const c = d.controllers.right; c.position.set(${from.join(",")}); c.quaternion.set(${q.map((x) => x / ql).join(",")});`);
+  await expect.poll(async () => (await st()).audio.at).toBe("pin-said");
+  const pull = async () => {
+    await device(page, "d.controllers.right.updateButtonValue('trigger', 1);");
+    await page.waitForTimeout(200);
+    await device(page, "d.controllers.right.updateButtonValue('trigger', 0);");
+    await page.waitForTimeout(200);
+  };
+  await pull();
+  await expect.poll(async () => (await st()).said).toContain("Window here");
+  expect((await st()).audio.playing).toBe("pin-said");
+  await pull();
+  await expect.poll(async () => (await st()).audio.playing).toBeNull();
+  expect((await st()).said).toBe("Stopped");
+  // Pointed away: nothing to play, the trigger is the tool again.
+  await device(page, "d.controllers.right.quaternion.set(-0.5, 0, 0, 0.866);");
+  await expect.poll(async () => (await st()).audio.at).toBeNull();
   await hook(page, (h) => (h as unknown as { exitVr(): void }).exitVr());
 });

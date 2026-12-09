@@ -290,6 +290,13 @@ function VrTab({ vr }: { vr?: Props["vr"] }) {
         </span>
       </label>
       <label className="field">
+        <span className="field-label">Hand labels</span>
+        <span className="check-line">
+          <input type="checkbox" checked={p.hints} onChange={(e) => setVrPrefs({ ...p, hints: e.target.checked })} data-testid="vr-hints" />
+          <span>small labels on the controllers saying what the buttons do</span>
+        </span>
+      </label>
+      <label className="field">
         <span className="field-label">Wrist map</span>
         <select value={p.wristMap} onChange={(e) => setVrPrefs({ ...p, wristMap: e.target.value as WristMapMode })} data-testid="vr-wrist-map">
           <option value="auto">When you look at your left wrist</option>

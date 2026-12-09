@@ -241,6 +241,41 @@ export function gotoPage(places: { id: string; name: string }[], page: number, m
   };
 }
 
+// ------------------------------------------------------------------ Settings
+
+/** The settings that make sense to change in the headset (the rest, and these too, are in Settings → VR at the desk). */
+export interface VrSettingsNow {
+  wristMap: "auto" | "always" | "off";
+  menuOnHand: boolean;
+  hints: boolean;
+  snapTurn: 30 | 45 | 90;
+  smooth: boolean;
+  vignette: boolean;
+}
+
+/** The Settings page: a row to each setting, its choices side by side, the one in use lit. */
+export function settingsPage(s: VrSettingsNow): MenuPage {
+  const x3 = (i: number) => 0.035 + i * 0.315;
+  const W3 = 0.3;
+  return {
+    title: "Settings",
+    field: null,
+    buttons: [
+      btn("set:map:auto", "Wrist map: when I look", x3(0), 0.14, W3, s.wristMap === "auto"),
+      btn("set:map:always", "Wrist map: always", x3(1), 0.14, W3, s.wristMap === "always"),
+      btn("set:map:off", "Wrist map: off", x3(2), 0.14, W3, s.wristMap === "off"),
+      btn("set:menu:float", "Menu floats", x3(0), 0.27, W3, !s.menuOnHand),
+      btn("set:menu:hand", "Menu on my hand", x3(1), 0.27, W3, s.menuOnHand),
+      btn("set:hints", s.hints ? "Hand labels: on" : "Hand labels: off", x3(2), 0.27, W3, s.hints),
+      ...([30, 45, 90] as const).map((d, i) => btn(`set:turn:${d}`, `Turn ${d}°`, x3(i), 0.4, W3, s.snapTurn === d)),
+      btn("set:smooth", s.smooth ? "Stick walks: on" : "Stick walks: off", x3(0), 0.53, W3, s.smooth),
+      btn("set:vignette", s.vignette ? "Dim edges walking: on" : "Dim edges walking: off", x3(1), 0.53, W3, s.vignette),
+      btn("settings:back", "Back", x3(2), 0.66, W3),
+    ],
+    lines: ["Kept in this browser, as in Settings → VR at the desk"],
+  };
+}
+
 // ------------------------------------------------------------------ Show / hide
 
 export function showPage(names: string[], hidden: Set<string>, page: number, roofOff: boolean, nice: (n: string) => string): { page: number } & MenuPage {

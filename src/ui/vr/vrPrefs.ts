@@ -30,6 +30,8 @@ export interface VrPrefs {
   menuOnHand: boolean;
   /** The floor plan on the left wrist: shown when you look at the hand ("auto"), all the time, or never. */
   wristMap: WristMapMode;
+  /** Small labels on the hands saying what the buttons do. */
+  hints: boolean;
 }
 
 export type WristMapMode = "auto" | "always" | "off";
@@ -42,7 +44,7 @@ export const VR_QUALITY: Record<VrQuality, { scale: number; foveation: number }>
   sharp: { scale: 1.3, foveation: 0.4 },
 };
 
-export const DEFAULT_VR_PREFS: VrPrefs = { button: true, smooth: true, snapTurn: 30, speed: 1.4, showStart: true, vignette: true, cutAbove: 2300, quality: "standard", menuOnHand: false, wristMap: "auto" };
+export const DEFAULT_VR_PREFS: VrPrefs = { button: true, smooth: true, snapTurn: 30, speed: 1.4, showStart: true, vignette: true, cutAbove: 2300, quality: "standard", menuOnHand: false, wristMap: "auto", hints: true };
 const STORE_KEY = "cocaide.vrPrefs.v1";
 
 export function parseVrPrefs(raw: unknown): VrPrefs {
@@ -60,6 +62,7 @@ export function parseVrPrefs(raw: unknown): VrPrefs {
     quality: r.quality === "smooth" || r.quality === "sharp" ? r.quality : "standard",
     menuOnHand: r.menuOnHand === true,
     wristMap: r.wristMap === "always" || r.wristMap === "off" ? r.wristMap : "auto",
+    hints: r.hints !== false,
   };
 }
 

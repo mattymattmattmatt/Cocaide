@@ -42,10 +42,9 @@ let material: THREE.MeshLambertMaterial | null = null;
 
 /**
  * Gives an XR hand space its skinned hand mesh (once: the model follows the hand's joints from then on, and comes and
- * goes as the hand is tracked). `onReady` is called when a model has loaded; until then (or if it can't load) the
- * joints are drawn as balls instead.
+ * goes as the hand is tracked). Until it has loaded (or if it can't), HandView draws the joints as balls instead.
  */
-export function addHandMesh(space: THREE.Group, onReady: () => void): void {
+export function addHandMesh(space: THREE.Group): void {
   if (space.userData.cocaideHandMesh) return;
   space.userData.cocaideHandMesh = true;
   if (!factory) {
@@ -58,17 +57,12 @@ export function addHandMesh(space: THREE.Group, onReady: () => void): void {
           mesh.castShadow = false;
           mesh.receiveShadow = false;
           mesh.renderOrder = 5;
-          // Each space's own model says it is ready.
-          let p: THREE.Object3D | null = mesh;
-          while (p && !p.userData.cocaideHandReady) p = p.parent;
-          (p?.userData.cocaideHandReady as (() => void) | undefined)?.();
         }
       });
     });
     factory.setPath(HAND_MODEL_PATH);
   }
   const model = factory.createHandModel(space, "mesh");
-  model.userData.cocaideHandReady = onReady;
   space.add(model);
 }
 
@@ -147,7 +141,7 @@ export class HandView {
   pinch = false;
   /** Joints tracked now. */
   joints = 0;
-  /** Draw the joints as balls (until the hand's mesh has loaded, or if it can't). */
+  /** Drawing the joints as balls: only while the hand has no mesh (not loaded yet, or it couldn't load). */
   balls = true;
   private readonly m = new THREE.Matrix4();
   private readonly p = new THREE.Vector3();
@@ -174,6 +168,7 @@ export class HandView {
       this.mesh.setMatrixAt(n++, this.m.compose(this.p, this.q, this.s));
     }
     this.mesh.count = n;
+    this.balls = !handMeshShown(space ?? undefined);
     const tracked = !!space?.visible && n > 0;
     this.joints = tracked ? n : 0;
     this.mesh.visible = tracked && this.balls;

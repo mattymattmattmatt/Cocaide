@@ -40,7 +40,7 @@ import * as THREE from "three";
 import { niceName, PIN_AUDIO_MAX, PIN_COLORS, PIN_TAGS, PIN_WORDS, type PinTag, type VrMove, type VrMeasure, type VrNotes, type VrPin, type VrSite, type VrStart, type VrSun, type VrView, type VrFinish, freeViewName } from "../../doc/vr";
 import { appearanceKey, finishLight, sameAppearance, type Appearance } from "../../appearance";
 import { sunTimeText } from "../../geom/sun";
-import { btn, cameraPage, finishPage, gotoPage, VR_FINISHES, keysPage, NOTE_MAX, showPage, sunButtonLabel, sunPage, typeKey, type MenuPage, type Typing } from "./vrMenus";
+import { btn, cameraPage, finishPage, gotoPage, settingsPage, VR_FINISHES, keysPage, NOTE_MAX, showPage, sunButtonLabel, sunPage, typeKey, type MenuPage, type Typing } from "./vrMenus";
 import { VrSunLight } from "./sunLight";
 import { canRecord, clock, VOICE_MAX_S, VoiceNote } from "./voiceNote";
 import { shootPano, withPanoXmp } from "./pano";
@@ -144,6 +144,12 @@ export function snapPoint(p: Vec3, tri: [Vec3, Vec3, Vec3], reach: { corner: num
 }
 
 const UP = new THREE.Vector3(0, 1, 0);
+/**
+ * A finish drawn over a surface: on it exactly (the same triangles, passing where they are as near as it), pushed back
+ * from the eye as the model's own faces are (Viewport: factor 1, units 1) but a hair less, so it covers the face yet
+ * the black edges, drawn unpushed, stay in front of it.
+ */
+const FINISH_OVER = { polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 0.5, depthFunc: THREE.LessEqualDepth } as const;
 const BUTTONS = { trigger: 0, squeeze: 1, stick: 3, a: 4, b: 5 } as const;
 const stamp = () => new Date().toISOString().slice(0, 19);
 let nextId = 0;
@@ -162,6 +168,11 @@ interface Controller {
   handView?: HandView;
   /** Tracked as a bare hand right now (not a controller). */
   bare?: boolean;
+  /** The input this slot follows now (three.js gives one slot to each input the session reports). */
+  source?: XRInputSource;
+  /** The input that works this hand: a hand and a controller both reported for one side (the controller put down, a
+   * Quest still tracking it), the hand works it and the controller's slot is put away. */
+  active?: boolean;
 }
 interface Measure {
   a: Vec3;
@@ -274,7 +285,7 @@ export class XrWalk {
   private gizmo = new THREE.Group();
   /** Show / hide: what is hidden in VR (components in an assembly, bodies in a part), and the menu's page of it. */
   private hiddenGroups = new Set<string>();
-  private page: "main" | "show" | "keys" | "sun" | "camera" | "goto" | "finish" = "main";
+  private page: "main" | "show" | "keys" | "sun" | "camera" | "goto" | "finish" | "settings" = "main";
   /** The Finish tool: the swatch group shown, the finish the trigger puts on (null: takes one off), what is finished. */
   private finishGroup = 0;
   private finishLook: Appearance | null = VR_FINISHES[0].swatches[0].appearance;
@@ -286,6 +297,11 @@ export class XrWalk {
   private planBox: PlanRect | null = null;
   private mapLooking = false;
   private mapAt: THREE.Intersection | null = null;
+  /** The spoken pin the right hand points at (its id), to play with the trigger; and the note playing now. */
+  private audioAt: string | null = null;
+  private playing: { id: string; audio: HTMLAudioElement } | null = null;
+  /** The label made bigger while pointed at (put back as it was when the hand moves off). */
+  private audioLabel: THREE.Object3D | null = null;
   private voiceDrawn = 0;
   private lookMats = new Map<string, THREE.MeshStandardMaterial>();
   private gotoPageNo = 0;
@@ -498,6 +514,9 @@ export class XrWalk {
     // A recording still going when you leave: thrown away (it can't finish in time to be kept).
     this.voice?.cancel();
     this.voice = null;
+    this.stopPlaying();
+    this.audioAt = null;
+    this.audioLabel = null;
     // A note still being typed when you leave: its words kept on its pin.
     if (this.typing) {
       const t = this.typing;
@@ -613,7 +632,8 @@ export class XrWalk {
 
   private addControllers(): void {
     const { renderer, scene } = this.host;
-    for (let i = 0; i < 2; i++) {
+    // Four slots: a Quest can report both hands and both controllers at once (the controllers put down).
+    for (let i = 0; i < 4; i++) {
       const grip = renderer.xr.getController(i);
       const ray = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(0, 0, 0), new THREE.Vector3(0, 0, -1)]), new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.55 }));
       ray.scale.z = 0.6;
@@ -627,14 +647,17 @@ export class XrWalk {
       const handView = new HandView();
       scene.add(grip, arc, handSpace, handView.mesh);
       const c: Controller = { grip, ray, arc, knob, hand: i === 0 ? "left" : "right", handSpace, handView };
-      // The hand drawn as a hand (a skinned mesh on its joints), the balls only until it has loaded.
-      addHandMesh(handSpace, () => {
-        handView.balls = false;
-      });
+      // The hand drawn as a hand (a skinned mesh on its joints); balls only until it has loaded.
+      addHandMesh(handSpace);
       grip.addEventListener("connected", (e) => {
-        const h = (e as unknown as { data: XRInputSource }).data.handedness;
-        if (h === "left" || h === "right") c.hand = h;
+        const src = (e as unknown as { data: XRInputSource }).data;
+        c.source = src;
+        if (src.handedness === "left" || src.handedness === "right") c.hand = src.handedness;
         this.hintFor(c);
+      });
+      grip.addEventListener("disconnected", () => {
+        c.source = undefined;
+        c.active = false;
       });
       this.controllers.push(c);
       this.hintFor(c);
@@ -646,17 +669,12 @@ export class XrWalk {
     if (c.hint) {
       c.hint.removeFromParent();
       disposeSprite(c.hint);
+      c.hint = undefined;
     }
+    // Bare hands go without (their gestures are in the menu's lines and the README); and none if switched off.
+    if (c.bare || this.host.prefs().hints === false) return;
     const tool = this.tool === "pin" ? `Pin: ${PIN_WORDS[this.pinTag]}` : this.tool === "measure" ? `Measure ${this.measureMode}` : this.tool === "camera" ? "Trigger: photo · stick ↕ zoom" : this.tool[0].toUpperCase() + this.tool.slice(1);
-    const words = c.bare
-      ? c.hand === "left"
-        ? this.inspecting
-          ? "Fist holds · palm up, pinch: menu"
-          : "Pinch: teleport · palm up, pinch: menu"
-        : this.menuOpen
-          ? "Point and pinch"
-          : `${tool} · pinch`
-      : this.inspecting
+    const words = this.inspecting
       ? c.hand === "left"
         ? "Grip holds · X menu"
         : this.menuOpen
@@ -669,13 +687,39 @@ export class XrWalk {
           : `${tool} · A undo`;
     c.hint = cardSprite(words, "", c.hand === "left" ? VR_COLORS.hover : VR_COLORS.measure, 0.00022);
     // Holding the camera, the words go under the hand, clear of its screen.
-    // A bare hand's ray starts at the pinch: the words go higher, clear of the fingers.
-    c.hint.position.set(0, this.tool === "camera" && c.hand === "right" && !c.bare ? -0.045 : c.bare ? 0.12 : 0.05, 0.02);
+    c.hint.position.set(0, this.tool === "camera" && c.hand === "right" ? -0.045 : 0.05, 0.02);
     c.grip.add(c.hint);
   }
 
   private controller(hand: "left" | "right"): Controller | undefined {
-    return this.controllers.find((c) => c.hand === hand);
+    return this.controllers.find((c) => c.active && c.hand === hand) ?? this.controllers.find((c) => c.hand === hand && !c.source) ?? this.controllers.find((c) => c.hand === hand);
+  }
+
+  /**
+   * Which slot works each hand this frame: the one whose input is in the session, a tracked hand before a controller of
+   * the same side. The others are put away (their ray, cone, label and hand drawn nowhere).
+   */
+  private pickActive(): void {
+    const live = new Set(this.session ? [...this.session.inputSources] : []);
+    for (const side of ["left", "right"] as const) {
+      const mine = this.controllers.filter((c) => c.source && live.has(c.source) && c.source.handedness === side);
+      const pick = mine.find((c) => !!c.source!.hand) ?? mine[0];
+      for (const c of mine) c.active = c === pick;
+    }
+    for (const c of this.controllers) {
+      if (c.source && !live.has(c.source)) c.active = false;
+      if (!c.active) {
+        c.ray.visible = false;
+        if (c.knob) c.knob.visible = false;
+        if (c.hint) c.hint.visible = false;
+        c.arc.visible = false;
+        if (c.handView?.joints) c.handView.update(null);
+      } else {
+        c.ray.visible = true;
+        // The left hand's label makes way for the plan on that wrist.
+        if (c.hint) c.hint.visible = !(c.hand === "left" && this.map.group.visible);
+      }
+    }
   }
 
   /** What the plan and the hand-held menu go on: the left controller, or the wrist of a bare left hand. */
@@ -957,7 +1001,7 @@ export class XrWalk {
     let m = this.lookMats.get(key);
     if (!m) {
       const l = finishLight(look.finish);
-      m = new THREE.MeshStandardMaterial({ color: new THREE.Color(look.color), roughness: l.roughness, metalness: l.metalness, ...(over ? { polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 } : {}) });
+      m = new THREE.MeshStandardMaterial({ color: new THREE.Color(look.color), roughness: l.roughness, metalness: l.metalness, ...(over ? FINISH_OVER : {}) });
       this.lookMats.set(key, m);
     }
     return m;
@@ -1558,9 +1602,59 @@ export class XrWalk {
     const label = pinSprite(`${p.done ? "✓ " : ""}${PIN_WORDS[p.tag]}${p.audio ? " 🔊" : ""}`, p.text ?? "", `#${color.toString(16).padStart(6, "0")}${p.done ? "99" : "ee"}`, 1.1);
     label.center.set(0.5, 0);
     label.position.set(0, 0, 540);
+    // A spoken pin: point at it and pull the trigger to hear it.
+    if (p.audio) head.userData.audioPin = label.userData.audioPin = p.id;
     g.add(stick, head, label);
     this.notesGroup.add(this.sized(g));
     this.pinObjs.set(p.id, [g]);
+  }
+
+  /** The spoken pin a hand points at (its head or label, and nothing nearer in the way), or null. */
+  private audioPinAt(c: Controller): string | null {
+    const targets: THREE.Object3D[] = [];
+    for (const objs of this.pinObjs.values())
+      for (const o of objs)
+        o.traverse((x) => {
+          if (x.userData.audioPin && x.visible) targets.push(x);
+        });
+    if (!targets.length || !this.notesGroup.visible) return null;
+    const o = new THREE.Vector3().setFromMatrixPosition(c.grip.matrixWorld);
+    const d = new THREE.Vector3(0, 0, -1).transformDirection(c.grip.matrixWorld);
+    const ray = new THREE.Raycaster(o, d, 0, 60);
+    // Sprites (the labels) need the eye to be hit.
+    ray.camera = this.host.renderer.xr.getCamera();
+    const h = ray.intersectObjects(targets, false)[0];
+    if (!h) return null;
+    const wall = this.cast(c, true);
+    return wall && wall.distance < h.distance - 0.05 ? null : (h.object.userData.audioPin as string);
+  }
+
+  /** Plays a spoken pin's recording (again: stops it). */
+  private playPin(id: string): void {
+    const was = this.playing?.id;
+    this.stopPlaying();
+    if (was === id) return void this.say("Stopped");
+    const pin = [...this.pins, ...this.host.notes().pins].find((p) => p.id === id);
+    if (!pin?.audio) return;
+    const audio = new Audio(pin.audio);
+    this.playing = { id, audio };
+    audio.onended = () => {
+      if (this.playing?.audio === audio) this.playing = null;
+    };
+    audio.play().then(
+      () => this.say(`▶ ${PIN_WORDS[pin.tag]}${pin.text ? `: ${pin.text}` : ""} · trigger again to stop`),
+      () => {
+        if (this.playing?.audio === audio) this.playing = null;
+        this.say("Couldn't play this note here");
+      },
+    );
+  }
+
+  private stopPlaying(): void {
+    if (!this.playing) return;
+    this.playing.audio.pause();
+    this.playing.audio.onended = null;
+    this.playing = null;
   }
 
   private dropPin(c: Controller): void {
@@ -2024,6 +2118,10 @@ export class XrWalk {
       return show(keysPage(this.typing, canRecord() ? { recording: !!this.voice?.recording, seconds: this.voice?.seconds ?? 0, has: !!pin?.audio } : null));
     }
     this.menu.field = null;
+    if (this.page === "settings") {
+      const p = this.host.prefs();
+      return show(settingsPage({ wristMap: p.wristMap ?? "auto", menuOnHand: p.menuOnHand, hints: p.hints !== false, snapTurn: p.snapTurn, smooth: p.smooth, vignette: p.vignette }));
+    }
     if (this.inspecting) {
       const s = this.heldPose().scale;
       this.menu.title = "Cocaide VR · holding the part";
@@ -2066,7 +2164,7 @@ export class XrWalk {
     const tags = PIN_TAGS;
     this.menu.title = "Cocaide VR";
     this.menu.buttons = [
-      b("menuHand", this.host.prefs().menuOnHand ? "Float it" : "On my hand", 0.79, 0.015, 0.175, false, undefined, 0.075),
+      b("settings", "Settings", 0.79, 0.015, 0.175, false, undefined, 0.075),
       ...tools.map(([t, l], i) => b(`tool:${t}`, l, 0.035 + i * 0.157, row(0.14), 0.147, this.tool === t)),
       ...this.measureButtons(b),
       ...tags.map((t, i) => b(`tag:${t}`, PIN_WORDS[t], 0.035 + i * 0.188, row(0.4), 0.178, this.pinTag === t && this.tool === "pin", `#${PIN_COLORS[t].toString(16).padStart(6, "0")}`)),
@@ -2081,7 +2179,11 @@ export class XrWalk {
     const moved = [...this.placed.values()].filter((p) => Math.hypot(...p.move) > 0.5 || p.turn).length;
     this.menu.lines = [
       `${this.pins.length} pin${this.pins.length === 1 ? "" : "s"} · ${moved} moved · ${this.measures.length} measured · ${this.freshFinishes()} finished · kept for the desk when you leave`,
-      this.dollhouse ? "Dollhouse: grip holds it · both grips turn and size it · trigger on a floor: stand there" : "Trigger: the tool · Grip: carry · A undo · B cut above · Y start",
+      this.controllers.some((c) => c.active && c.bare)
+        ? "Hands: pinch = trigger · fist = grip · left palm up + pinch = menu · right thumb swipe = turn"
+        : this.dollhouse
+          ? "Dollhouse: grip holds it · both grips turn and size it · trigger on a floor: stand there"
+          : "Trigger: the tool · Grip: carry · A undo · B cut above · Y start",
     ];
     this.menu.draw();
   }
@@ -2195,14 +2297,23 @@ export class XrWalk {
       const next = p.wristMap === "auto" ? "always" : p.wristMap === "always" ? "off" : "auto";
       setVrPrefs({ ...p, wristMap: next });
       this.say(next === "auto" ? "The plan shows when you look at your left wrist" : next === "always" ? "The plan stays on your left wrist" : "No plan on the wrist");
-    } else if (id === "menuHand") {
+    } else if (id === "menuHand" || id === "set:menu:float" || id === "set:menu:hand") {
       const p = this.host.prefs();
-      setVrPrefs({ ...p, menuOnHand: !p.menuOnHand });
-      // Put where it now belongs (closed and opened again, on the same page).
-      this.toggleMenu();
-      this.toggleMenu();
-      return void this.say(p.menuOnHand ? "The menu floats in front of you" : "The menu is on your left hand: point at it with the right");
-    }
+      const onHand = id === "menuHand" ? !p.menuOnHand : id === "set:menu:hand";
+      if (onHand !== p.menuOnHand) {
+        setVrPrefs({ ...p, menuOnHand: onHand });
+        // Put where it now belongs (closed and opened again, on the same page).
+        const page = this.page;
+        this.toggleMenu();
+        this.toggleMenu();
+        this.page = page;
+        this.layoutMenu();
+        this.say(onHand ? "The menu is on your left hand: point at it with the right" : "The menu floats in front of you");
+      }
+      return;
+    } else if (id === "settings") this.page = "settings";
+    else if (id === "settings:back") this.page = "main";
+    else if (id.startsWith("set:")) this.settingPick(id.slice(4));
     else if (id === "goto:prev") this.gotoPageNo = Math.max(0, this.gotoPageNo - 1);
     else if (id === "goto:next") this.gotoPageNo = (this.gotoPageNo + 1) % Math.max(1, Math.ceil((this.places().length + 1) / 10));
     else if (id === "sun:back") this.page = this.tool === "camera" ? "camera" : "main";
@@ -2240,6 +2351,17 @@ export class XrWalk {
     else if (id === "exit") return this.exit();
     this.layoutMenu();
     for (const c of this.controllers) this.hintFor(c);
+  }
+
+  /** A choice on the Settings page, kept as the desk keeps it. */
+  private settingPick(what: string): void {
+    const p = this.host.prefs();
+    const [k, v] = what.split(":");
+    if (k === "map") setVrPrefs({ ...p, wristMap: v === "always" || v === "off" ? v : "auto" });
+    else if (k === "hints") setVrPrefs({ ...p, hints: !(p.hints !== false) });
+    else if (k === "turn") setVrPrefs({ ...p, snapTurn: v === "45" ? 45 : v === "90" ? 90 : 30 });
+    else if (k === "smooth") setVrPrefs({ ...p, smooth: !p.smooth });
+    else if (k === "vignette") setVrPrefs({ ...p, vignette: !p.vignette });
   }
 
   /** The places to go to: those in the document, then those saved in this visit. */
@@ -2553,7 +2675,6 @@ export class XrWalk {
       this.bringBack();
     }
     const prefs = this.host.prefs();
-    const sources = this.session ? [...this.session.inputSources] : [];
     let walking = 0;
     // Where the right ray meets the menu: worked out once a frame, for the hover and the ray's look below.
     this.menuAt = this.menuHit();
@@ -2565,21 +2686,33 @@ export class XrWalk {
       if (hover) this.pulse("right", 0.12, 8);
     }
     this.updateMap();
-    const seen = new Set<string>();
-    for (const src of sources) {
+    this.pickActive();
+    {
+      const r = this.controller("right");
+      const at = r && !this.menuOpen && !this.mapAt && this.tool !== "camera" && !this.carry && !this.inspecting ? this.audioPinAt(r) : null;
+      if (at !== this.audioAt) {
+        // A light tick as the hand comes onto a pin that speaks, its label a little bigger while pointed at.
+        this.audioLabel?.scale.multiplyScalar(1 / 1.15);
+        this.audioLabel = at ? (this.pinObjs.get(at)?.[0]?.children.find((x) => (x as THREE.Sprite).isSprite) ?? null) : null;
+        this.audioLabel?.scale.multiplyScalar(1.15);
+        if (at) this.pulse("right", 0.15, 10);
+        this.audioAt = at;
+      }
+    }
+    for (const c of this.controllers) {
+      const src = c.source;
+      if (!c.active || !src) continue;
       const gp = src.gamepad;
       const hand = src.handedness;
       if (hand !== "left" && hand !== "right") continue;
-      const c = this.controller(hand);
-      if (!c) continue;
       // A bare hand stands in for the controller: a pinch the trigger, a fist the grip, its gestures the buttons.
       const bare = !!src.hand;
       if (bare !== !!c.bare) {
         c.bare = bare;
-        if (hand === "left" && c.knob) c.knob.visible = !bare;
         this.hintFor(c);
       }
-      if (bare) seen.add(hand);
+      // A bare hand has no controller to draw: no cone.
+      if (c.knob && (hand === "left" || this.tool !== "camera")) c.knob.visible = !bare;
       let btn: (b: number) => boolean;
       let sx: number;
       let sy: number;
@@ -2589,6 +2722,8 @@ export class XrWalk {
         btn = (b) => (b === BUTTONS.trigger ? h.trigger : b === BUTTONS.squeeze ? h.squeeze : b === BUTTONS.a ? h.a : b === BUTTONS.b ? h.b : false);
         [sx, sy] = [h.sx, h.sy];
       } else {
+        // The slot was a bare hand a moment ago: its joints go.
+        if (c.handView?.joints) c.handView.update(null);
         if (!gp) continue;
         btn = (b) => !!gp.buttons[b]?.pressed;
         [sx, sy] = [gp.axes[2] ?? 0, gp.axes[3] ?? 0];
@@ -2609,6 +2744,8 @@ export class XrWalk {
         if (tr === "press" && hover) this.menuPick(hover);
       } else if (hand === "right" && this.mapAt) {
         if (tr === "press" && this.mapAt.uv) this.mapTeleport(this.mapAt.uv);
+      } else if (hand === "right" && this.audioAt) {
+        if (tr === "press") this.playPin(this.audioAt);
       } else if (hand === "left" || this.tool === "teleport") {
         if (tr === "press") this.aiming = { hand };
         else if (tr === "release" && this.aiming?.hand === hand) {
@@ -2706,8 +2843,6 @@ export class XrWalk {
         else this.setRoof(!this.roofOff);
       }
     }
-    // A hand no longer tracked (lost, or the controller picked up again): its balls go.
-    for (const c of this.controllers) if (!seen.has(c.hand) && c.handView?.joints) c.handView.update(null);
     if (this.falling && !walking && !this.inspecting && !this.dollhouse) this.followFloor();
     if (this.carry) this.drag();
     if (this.turning) this.dragTurn();
@@ -2854,9 +2989,10 @@ export class XrWalk {
     return {
       tool: this.tool,
       said: this.said,
+      audio: { at: this.audioAt, playing: this.playing?.id ?? null },
       hands: Object.fromEntries((["left", "right"] as const).map((h) => {
         const c = this.controller(h);
-        return [h, { bare: !!c?.bare, fist: !!c?.handView?.fist, joints: c?.handView?.joints ?? 0, mesh: handMeshShown(c?.handSpace), balls: !!c?.handView?.mesh.visible }];
+        return [h, { bare: !!c?.bare, fist: !!c?.handView?.fist, joints: c?.handView?.joints ?? 0, mesh: handMeshShown(c?.handSpace), balls: !!c?.handView?.mesh.visible, cone: !!c?.knob?.visible, label: !!c?.hint?.visible }];
       })),
       map: { shown: this.map.group.visible, onIt: !!this.mapAt, rect: this.planBox, menuOnHand: !!this.menu.mesh.parent && this.menu.mesh.parent !== this.host.scene },
       finishes: [...this.finished.entries()].map(([key, f]) => ({ key, color: f.look.color, fresh: f.fresh, skin: !!f.skin?.parent })),
