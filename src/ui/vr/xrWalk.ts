@@ -37,7 +37,7 @@
 // and comes back as it was when you leave.
 
 import * as THREE from "three";
-import { niceName, PIN_AUDIO_MAX, PIN_COLORS, PIN_TAGS, PIN_WORDS, type PinTag, type VrMove, type VrMeasure, type VrNotes, type VrPin, type VrSite, type VrStart, type VrSun, type VrView, type VrFinish, freeViewName } from "../../doc/vr";
+import { niceName, PIN_AUDIO_MAX, PIN_COLORS, PIN_WORDS, type PinTag, type VrMove, type VrMeasure, type VrNotes, type VrPin, type VrSite, type VrStart, type VrSun, type VrView, type VrFinish, freeViewName } from "../../doc/vr";
 import { appearanceKey, finishLight, sameAppearance, type Appearance } from "../../appearance";
 import { sunTimeText } from "../../geom/sun";
 import { btn, cameraPage, finishPage, gotoPage, settingsPage, VR_FINISHES, keysPage, NOTE_MAX, showPage, sunButtonLabel, sunPage, typeKey, type MenuPage, type Typing } from "./vrMenus";
@@ -145,11 +145,13 @@ export function snapPoint(p: Vec3, tri: [Vec3, Vec3, Vec3], reach: { corner: num
 
 const UP = new THREE.Vector3(0, 1, 0);
 /**
- * A finish drawn over a surface: on it exactly (the same triangles, passing where they are as near as it), pushed back
- * from the eye as the model's own faces are (Viewport: factor 1, units 1) but a hair less, so it covers the face yet
- * the black edges, drawn unpushed, stay in front of it.
+ * A finish drawn over a surface: pushed back from the eye exactly as the model's own faces are (Viewport: factor 1,
+ * units 1), so the black edges, drawn unpushed, stay in front of it. The faces under it aren't drawn (VR's copy of the
+ * model leaves them out, see hide), so nothing at its depth flickers against it. Without a copy (a model of one look)
+ * the faces are drawn and it goes a hair nearer than them instead.
  */
-const FINISH_OVER = { polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 0.5, depthFunc: THREE.LessEqualDepth } as const;
+const FINISH_OVER = { polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 } as const;
+const FINISH_OVER_NO_COPY = { polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 0.5, depthFunc: THREE.LessEqualDepth } as const;
 const BUTTONS = { trigger: 0, squeeze: 1, stick: 3, a: 4, b: 5 } as const;
 const stamp = () => new Date().toISOString().slice(0, 19);
 let nextId = 0;
@@ -299,6 +301,8 @@ export class XrWalk {
   private mapAt: THREE.Intersection | null = null;
   /** The spoken pin the right hand points at (its id), to play with the trigger; and the note playing now. */
   private audioAt: string | null = null;
+  /** The left wrist turned toward your eyes (worked out each frame with the plan). */
+  private wristUp = false;
   private playing: { id: string; audio: HTMLAudioElement } | null = null;
   /** The label made bigger while pointed at (put back as it was when the hand moves off). */
   private audioLabel: THREE.Object3D | null = null;
@@ -673,7 +677,7 @@ export class XrWalk {
     }
     // Bare hands go without (their gestures are in the menu's lines and the README); and none if switched off.
     if (c.bare || this.host.prefs().hints === false) return;
-    const tool = this.tool === "pin" ? `Pin: ${PIN_WORDS[this.pinTag]}` : this.tool === "measure" ? `Measure ${this.measureMode}` : this.tool === "camera" ? "Trigger: photo · stick ↕ zoom" : this.tool[0].toUpperCase() + this.tool.slice(1);
+    const tool = this.tool === "pin" ? "Pin a note" : this.tool === "measure" ? `Measure ${this.measureMode}` : this.tool === "camera" ? "Trigger: photo · stick ↕ zoom" : this.tool[0].toUpperCase() + this.tool.slice(1);
     const words = this.inspecting
       ? c.hand === "left"
         ? "Grip holds · X menu"
@@ -716,8 +720,8 @@ export class XrWalk {
         if (c.handView?.joints) c.handView.update(null);
       } else {
         c.ray.visible = true;
-        // The left hand's label makes way for the plan on that wrist.
-        if (c.hint) c.hint.visible = !(c.hand === "left" && this.map.group.visible);
+        // The left hand's label makes way for the plan on that wrist (and whenever that wrist is turned to you).
+        if (c.hint) c.hint.visible = !(c.hand === "left" && (this.map.group.visible || this.wristUp));
       }
     }
   }
@@ -997,11 +1001,12 @@ export class XrWalk {
 
   /** The material a finish is drawn with (one for each look, kept for the visit). */
   private lookMaterial(look: Appearance, over: boolean): THREE.MeshStandardMaterial {
-    const key = `${appearanceKey(look)}|${over ? 1 : 0}`;
+    const covers = over && !!this.draw;
+    const key = `${appearanceKey(look)}|${over ? (covers ? 2 : 1) : 0}`;
     let m = this.lookMats.get(key);
     if (!m) {
       const l = finishLight(look.finish);
-      m = new THREE.MeshStandardMaterial({ color: new THREE.Color(look.color), roughness: l.roughness, metalness: l.metalness, ...(over ? FINISH_OVER : {}) });
+      m = new THREE.MeshStandardMaterial({ color: new THREE.Color(look.color), roughness: l.roughness, metalness: l.metalness, ...(over ? (covers ? FINISH_OVER : FINISH_OVER_NO_COPY) : {}) });
       this.lookMats.set(key, m);
     }
     return m;
@@ -1038,6 +1043,8 @@ export class XrWalk {
     if (f) this.finished.set(it.key, { ...f, skin: null });
     else this.finished.delete(it.key);
     this.drawFinish(it);
+    // A finish taken off: its faces drawn again.
+    if (!f) this.hide(this.hiddenNow);
   }
 
   /** An item's finish drawn as things stand: on its moved copy if it has one, else as a skin. */
@@ -1064,7 +1071,7 @@ export class XrWalk {
     skin.name = "vr-finish";
     this.notesGroup.add(skin);
     f.skin = skin;
-    this.ao.dirty();
+    this.hide(this.hiddenNow);
   }
 
   private dropSkin(f: Finished): void {
@@ -2129,13 +2136,12 @@ export class XrWalk {
         b("tool:measure", "Measure", 0.035, row(0.14), 0.455, this.tool === "measure"),
         b("tool:pin", "Pin", 0.51, row(0.14), 0.455, this.tool === "pin"),
         ...this.measureButtons(b),
-        ...PIN_TAGS.map((t, i) => b(`tag:${t}`, PIN_WORDS[t], 0.035 + i * 0.188, row(0.4), 0.178, this.pinTag === t && this.tool === "pin", `#${PIN_COLORS[t].toString(16).padStart(6, "0")}`)),
-        b("oneToOne", `True size (now ${scaleText(s)})`, 0.035, row(0.53), 0.3, Math.abs(s - 1) < 0.005),
-        b("bringBack", "Bring it back", 0.35, row(0.53), 0.3),
-        b("spin", this.spin ? "Stop spinning" : "Spin it", 0.665, row(0.53), 0.3, this.spin),
-        b("walk", "Walk in it", 0.035, row(0.66), 0.3),
-        b("undo", "Undo", 0.35, row(0.66), 0.3),
-        b("exit", "Leave VR", 0.665, row(0.66), 0.3, false),
+        b("oneToOne", `True size (now ${scaleText(s)})`, 0.035, row(0.4), 0.3, Math.abs(s - 1) < 0.005),
+        b("bringBack", "Bring it back", 0.35, row(0.4), 0.3),
+        b("spin", this.spin ? "Stop spinning" : "Spin it", 0.665, row(0.4), 0.3, this.spin),
+        b("walk", "Walk in it", 0.035, row(0.53), 0.3),
+        b("undo", "Undo", 0.35, row(0.53), 0.3),
+        b("exit", "Leave VR", 0.665, row(0.53), 0.3, false),
       ];
       this.menu.lines = [`Shown ${scaleText(s)} · measures stay true size`, "Grip holds · both grips turn and size · A undo · B 1:1 · Y bring back"];
       this.menu.draw();
@@ -2161,20 +2167,18 @@ export class XrWalk {
       return show(sunPage({ site: l.site, siteGuessed: l.siteGuessed, when: l.when, playing: l.playing, shadows: l.shadows, ao: { on: this.ao.on, failure: this.ao.failure }, torch: this.torch.visible }));
     }
     const tools: [VrTool, string][] = [["teleport", "Teleport"], ["measure", "Measure"], ["pin", "Pin"], ["move", "Move"], ["finish", "Finish"], ["camera", "Camera"]];
-    const tags = PIN_TAGS;
     this.menu.title = "Cocaide VR";
     this.menu.buttons = [
       b("settings", "Settings", 0.79, 0.015, 0.175, false, undefined, 0.075),
       ...tools.map(([t, l], i) => b(`tool:${t}`, l, 0.035 + i * 0.157, row(0.14), 0.147, this.tool === t)),
       ...this.measureButtons(b),
-      ...tags.map((t, i) => b(`tag:${t}`, PIN_WORDS[t], 0.035 + i * 0.188, row(0.4), 0.178, this.pinTag === t && this.tool === "pin", `#${PIN_COLORS[t].toString(16).padStart(6, "0")}`)),
-      b("showhide", this.hiddenGroups.size ? `Show / hide (${this.hiddenGroups.size} hidden)` : "Show / hide", 0.035, row(0.53), 0.3, this.hiddenGroups.size > 0),
-      b("goto", "Go to…", 0.35, row(0.53), 0.3),
-      this.host.canInspect?.() ? b("inspect", "Hold it", 0.665, row(0.53), 0.3) : b("dollhouse", this.dollhouse ? "Full size" : "Dollhouse", 0.665, row(0.53), 0.3, !!this.dollhouse),
-      b("nextPin", `Next pin (${n.pins.filter((x) => !x.done).length + this.pins.length})`, 0.035, row(0.66), 0.22),
-      b("undo", "Undo", 0.27, row(0.66), 0.22),
-      b("sun", sunButtonLabel(this.light.when), 0.505, row(0.66), 0.22, this.light.playing !== 0),
-      b("exit", "Leave VR", 0.74, row(0.66), 0.225, false),
+      b("showhide", this.hiddenGroups.size ? `Show / hide (${this.hiddenGroups.size} hidden)` : "Show / hide", 0.035, row(0.4), 0.3, this.hiddenGroups.size > 0),
+      b("goto", "Go to…", 0.35, row(0.4), 0.3),
+      this.host.canInspect?.() ? b("inspect", "Hold it", 0.665, row(0.4), 0.3) : b("dollhouse", this.dollhouse ? "Full size" : "Dollhouse", 0.665, row(0.4), 0.3, !!this.dollhouse),
+      b("nextPin", `Next pin (${n.pins.filter((x) => !x.done).length + this.pins.length})`, 0.035, row(0.53), 0.22),
+      b("undo", "Undo", 0.27, row(0.53), 0.22),
+      b("sun", sunButtonLabel(this.light.when), 0.505, row(0.53), 0.22, this.light.playing !== 0),
+      b("exit", "Leave VR", 0.74, row(0.53), 0.225, false),
     ];
     const moved = [...this.placed.values()].filter((p) => Math.hypot(...p.move) > 0.5 || p.turn).length;
     this.menu.lines = [
@@ -2254,9 +2258,6 @@ export class XrWalk {
       this.say("Camera put away");
     } else if (id.startsWith("camera:")) {
       this.cameraPick(id.slice(7));
-    } else if (id.startsWith("tag:")) {
-      this.pinTag = id.slice(4) as PinTag;
-      this.tool = "pin";
     } else if (id === "showhide") {
       this.page = "show";
       this.showPage = 0;
@@ -2495,6 +2496,13 @@ export class XrWalk {
     if (mount && m.group.parent !== mount) mount.add(m.group);
     // The menu held on the hand follows it from controller to bare hand and back.
     if (this.menuOpen && p.menuOnHand && mount && this.menu.mesh.parent && this.menu.mesh.parent !== this.host.scene && this.menu.mesh.parent !== mount) mount.add(this.menu.mesh);
+    // The left wrist turned toward you (where the plan goes, whatever its setting): the left hand's label makes way.
+    m.board.updateWorldMatrix(true, false);
+    {
+      const n = new THREE.Vector3(0, 0, 1).transformDirection(m.board.matrixWorld);
+      const toHead = this.head().sub(new THREE.Vector3().setFromMatrixPosition(m.board.matrixWorld)).normalize();
+      this.wristUp = !!mount && n.dot(toHead) > (this.wristUp ? 0.45 : 0.6);
+    }
     const can = !!mount && !!this.planBox && !this.dollhouse && !this.inspecting && mode !== "off" && !(this.menuOpen && p.menuOnHand);
     let show = false;
     if (can && mode === "always") show = true;
@@ -2631,7 +2639,12 @@ export class XrWalk {
     this.markHidden(faces);
     this.host.hideFaces(faces);
     this.ao.dirty();
-    if (this.draw) hideInCopy(this.draw, faces, this.host.view()?.mesh?.faceRanges ?? []);
+    // VR's copy also leaves out the faces under a finish's skin (the skin is drawn in their place; rays still find them).
+    if (this.draw) {
+      const skinned = [...this.finished.values()].filter((f) => f.skin).flatMap((f) => f.item.faces);
+      const all = [...(faces ?? []), ...skinned];
+      hideInCopy(this.draw, all.length ? all : null, this.host.view()?.mesh?.faceRanges ?? []);
+    }
   }
 
   private frame(): void {
@@ -2905,6 +2918,13 @@ export class XrWalk {
       }
       r.ray.scale.z = len;
       r.ray.visible = !holding || this.menuOpen;
+      // Taking photos (the menu shut): no cones or rays on either hand, nothing in the way of framing the shot.
+      if (holding && !this.menuOpen)
+        for (const c of this.controllers)
+          if (c.active) {
+            c.ray.visible = false;
+            if (c.knob) c.knob.visible = false;
+          }
       if (this.tool === "measure" && !this.menuOpen && this.measureMode === "points") this.liveMeasure(r);
       this.showHeight(this.tool === "measure" && !this.menuOpen && this.measureMode === "points" && !this.measuring && !this.inspecting && !this.dollhouse ? r : null);
       if (this.tool === "measure" && !this.menuOpen && this.measureMode === "faces") this.hoverFace(r);
@@ -2992,10 +3012,23 @@ export class XrWalk {
       audio: { at: this.audioAt, playing: this.playing?.id ?? null },
       hands: Object.fromEntries((["left", "right"] as const).map((h) => {
         const c = this.controller(h);
-        return [h, { bare: !!c?.bare, fist: !!c?.handView?.fist, joints: c?.handView?.joints ?? 0, mesh: handMeshShown(c?.handSpace), balls: !!c?.handView?.mesh.visible, cone: !!c?.knob?.visible, label: !!c?.hint?.visible }];
+        return [h, { bare: !!c?.bare, fist: !!c?.handView?.fist, joints: c?.handView?.joints ?? 0, mesh: handMeshShown(c?.handSpace), balls: !!c?.handView?.mesh.visible, cone: !!c?.knob?.visible, label: !!c?.hint?.visible, ray: !!c?.ray.visible }];
       })),
       map: { shown: this.map.group.visible, onIt: !!this.mapAt, rect: this.planBox, menuOnHand: !!this.menu.mesh.parent && this.menu.mesh.parent !== this.host.scene },
       finishes: [...this.finished.entries()].map(([key, f]) => ({ key, color: f.look.color, fresh: f.fresh, skin: !!f.skin?.parent })),
+      // Whether VR's copy of the model leaves out the faces under each skin (nothing for it to flicker against).
+      finishCovers: [...this.finished.values()].filter((f) => f.skin).map((f) => {
+        const d = this.draw;
+        const ranges = this.host.view()?.mesh?.faceRanges ?? [];
+        if (!d) return false;
+        const idx = d.mesh.geometry.index!.array;
+        return f.item.faces.every((face) => {
+          const r = ranges[face];
+          if (!r) return true;
+          const k = d.at[r.start / 3];
+          return k < 0 || (idx[k * 3 + 1] === idx[k * 3] && idx[k * 3 + 2] === idx[k * 3]);
+        });
+      }),
       snap: this.snap,
       pinTag: this.pinTag,
       menu: this.menuOpen,

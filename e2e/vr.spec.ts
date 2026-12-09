@@ -189,42 +189,35 @@ test("in VR: the menu, a measure, a pin, a sofa carried and turned, undo, the do
   await expect.poll(async () => (await st()).measures.length).toBe(1);
   expect((await st()).measures[0]).toBeGreaterThan(300);
 
-  // Pin: "too tight", where the ray meets the floor.
-  await press("tag:tight");
+  // Pin: a note where the ray meets the floor. Dropping it opens a keyboard on the menu; what is typed (a capital to
+  // start each sentence) goes on the pin.
+  await press("tool:pin");
   await device(page, "d.controllers.left.updateButtonValue('x-button', 1);");
-  await page.waitForTimeout(100);
-  await device(page, "d.controllers.left.updateButtonValue('x-button', 0);");
   await expect.poll(async () => (await st()).menu).toBe(false);
+  await device(page, "d.controllers.left.updateButtonValue('x-button', 0);");
   expect((await st()).tool).toBe("pin");
-  await click();
-  await expect.poll(async () => (await st()).pins).toEqual([{ tag: "tight", at: expect.anything() }]);
-
-  // A note pin: dropping it opens a keyboard on the menu; what is typed (a capital to start each sentence) goes on the pin.
-  await press("tag:note");
-  await device(page, "d.controllers.left.updateButtonValue('x-button', 1);");
-  await page.waitForTimeout(100);
-  await device(page, "d.controllers.left.updateButtonValue('x-button', 0);");
-  await expect.poll(async () => (await st()).menu).toBe(false);
-  await click();
   type Typing = { typing: string | null; menu: boolean; menuButtons: string[]; pins: { tag: string; text?: string }[] };
   const ts = () => st() as unknown as Promise<Typing>;
+  await click();
   await expect.poll(async () => (await ts()).typing).toBe("");
   expect((await ts()).menu).toBe(true);
+  // No preset pins in the menu any more: the note says it all.
+  expect((await ts()).menuButtons.some((b) => b.startsWith("tag:"))).toBe(false);
   expect((await ts()).menuButtons).toEqual(expect.arrayContaining(["key:q", "key:space", "key:back", "key:done"]));
   for (const k of [..."door sticks."].map((c) => (c === " " ? "space" : c)).concat(["space", ..."fixx", "back"])) await press(`key:${k}`);
   expect((await ts()).typing).toBe("Door sticks. Fix");
   await press("key:done");
   await expect.poll(async () => (await ts()).menu).toBe(false);
   expect((await ts()).typing).toBe(null);
-  expect((await ts()).pins).toEqual([{ tag: "tight", at: expect.anything() }, { tag: "note", at: expect.anything(), text: "Door sticks. Fix" }]);
-  // A takes the note pin back (the rest goes on with the one pin).
+  expect((await ts()).pins).toEqual([{ tag: "note", at: expect.anything(), text: "Door sticks. Fix" }]);
+  // A second pin, left without words; A takes it back (the rest goes on with the one pin).
+  await click();
+  await expect.poll(async () => (await ts()).typing).toBe("");
+  await press("key:done");
+  await expect.poll(async () => (await ts()).menu).toBe(false);
+  await expect.poll(async () => (await ts()).pins.length).toBe(2);
   await click("a-button");
   await expect.poll(async () => (await ts()).pins.length).toBe(1);
-  await press("tag:tight");
-  await device(page, "d.controllers.left.updateButtonValue('x-button', 1);");
-  await page.waitForTimeout(100);
-  await device(page, "d.controllers.left.updateButtonValue('x-button', 0);");
-  await expect.poll(async () => (await st()).menu).toBe(false);
 
   // The grip carries furniture only in Move: in Pin, gripping the sofa does nothing.
   await device(page, "const c = d.controllers.right; c.position.set(0, 1.2, -0.3); c.quaternion.set(-0.2588, 0, 0, 0.9659);");
@@ -369,7 +362,7 @@ test("in VR: the menu, a measure, a pin, a sofa carried and turned, undo, the do
   await page.evaluate("window.__cocaideViewport.exitVr()");
   await expect.poll(async () => (await vr(page)).active).toBe(false);
   const saved = (await savedDocument(page)) as { vr: { pins: { tag: string; id: string }[]; moves: { id: string; body: string; turn?: number }[] } };
-  expect(saved.vr.pins.map((p) => p.tag)).toEqual(["tight"]);
+  expect(saved.vr.pins.map((p) => p.tag)).toEqual(["note"]);
   expect(saved.vr.moves.map((m) => [m.body, m.turn])).toEqual([["sofa", 10]]);
   await expect(page.getByTestId("vr-review-chip")).toContainText("VR notes: 1 move, 1 pin");
   expect(await page.evaluate("window.__cocaideViewport.vrNotes()")).toBeGreaterThan(3);
@@ -1192,6 +1185,8 @@ test("Finish: the wall painted sage in VR (a skin over it, the floor and wall st
   await page.getByTestId("view-vr").click();
   await expect.poll(async () => (await vr(page)).active).toBe(true);
   await expect.poll(async () => (await st()).finishes).toEqual([{ key: "wall", color: "#9caf88", fresh: false, skin: true }]);
+  // The wall's own faces aren't drawn under the skin (they'd flicker against it), though rays still find the wall.
+  expect(((await st()) as unknown as { finishCovers: boolean[] }).finishCovers).toEqual([true]);
   await hook(page, (h) => (h as unknown as { exitVr(): void }).exitVr());
   await expect.poll(async () => (await vr(page)).active).toBe(false);
   await page.waitForTimeout(300);
@@ -1325,6 +1320,11 @@ test("the plan on the left wrist: shown (always, by the setting), the trigger on
   await page.getByTestId("view-vr").click();
   await expect.poll(async () => (await vr(page)).active).toBe(true);
   await expect.poll(async () => (await st()).map.shown).toBe(true);
+  // The plan on the wrist: the left hand's "Teleport · X menu" label makes way for it.
+  type Vis = { hands: Record<"left" | "right", { label: boolean; cone: boolean; ray: boolean }> };
+  const vis = async () => ((await st()) as unknown as Vis).hands;
+  await expect.poll(async () => (await vis()).left.label).toBe(false);
+  expect((await vis()).right.label).toBe(true);
   // The deck's middle (7500, 8000) on the plan: the right hand pointed at it there.
   const r = (await st()).map.rect!;
   const [u, v] = [(7500 - r.x0) / r.size, (8000 - r.y0) / r.size];
@@ -1365,6 +1365,19 @@ test("the plan on the left wrist: shown (always, by the setting), the trigger on
   await device(page, "d.controllers.left.updateButtonValue('x-button', 0);");
   expect((await st()).map.shown).toBe(false);
   expect(((await st()) as unknown as { hands: { left: { label: boolean } } }).hands.left.label).toBe(false);
+  // The camera out, the menu shut: no cones or rays on either hand; the menu open, the right ray is back to point with.
+  await press("tool:camera");
+  if ((await st()).menu) {
+    await device(page, "d.controllers.left.updateButtonValue('x-button', 1);");
+    await expect.poll(async () => (await st()).menu).toBe(false);
+    await device(page, "d.controllers.left.updateButtonValue('x-button', 0);");
+  }
+  await expect.poll(async () => JSON.stringify(await vis())).toContain('"cone":false');
+  for (const h of Object.values(await vis())) expect([h.cone, h.ray]).toEqual([false, false]);
+  await device(page, "d.controllers.left.updateButtonValue('x-button', 1);");
+  await expect.poll(async () => (await st()).menu).toBe(true);
+  await device(page, "d.controllers.left.updateButtonValue('x-button', 0);");
+  await expect.poll(async () => (await vis()).right.ray).toBe(true);
   await hook(page, (h) => (h as unknown as { exitVr(): void }).exitVr());
 });
 
