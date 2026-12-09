@@ -2942,6 +2942,7 @@ export function Viewport({
         vrState: () => xr.state(),
         vrPress: (id: string) => xr.press(id),
         vrShoot: () => xr.takePhoto(),
+        vrMapWorldOf: (u: number, v: number) => xr.mapWorldOf(u, v),
         walkState: () => walk.state(),
         vrStandAt: (at: [number, number, number], heading: number) => xr.standAt({ at, heading }),
         vrWorldOf: (p: [number, number, number]) => xr.worldOf(p),

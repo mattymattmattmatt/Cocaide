@@ -220,7 +220,7 @@ export function finishPage(f: FinishPageState): MenuPage {
 // ------------------------------------------------------------------ Go to
 
 /** The Go to page: the start and the places saved (ten to a page), and saving where you stand as another. */
-export function gotoPage(places: { id: string; name: string }[], page: number): { page: number } & MenuPage {
+export function gotoPage(places: { id: string; name: string }[], page: number, map?: "auto" | "always" | "off"): { page: number } & MenuPage {
   const per = 10;
   const all = [{ id: "start", name: "The start" }, ...places];
   const pages = Math.max(1, Math.ceil(all.length / per));
@@ -234,9 +234,10 @@ export function gotoPage(places: { id: string; name: string }[], page: number): 
       ...shown.map((p, i) => btn(`goto:${p.id === "start" ? "start" : `view:${p.id}`}`, p.name, 0.035 + (i % 2) * 0.475, 0.13 + Math.floor(i / 2) * 0.1, 0.455, false, undefined, 0.088)),
       ...(pages > 1 ? [btn("goto:prev", "◀", 0.035, 0.68, 0.1), btn("goto:next", `▶ ${at + 1}/${pages}`, 0.145, 0.68, 0.16)] : []),
       btn("goto:save", "Save this spot", 0.32, 0.68, 0.3),
+      ...(map ? [btn("goto:map", `Map: ${map === "auto" ? "look at wrist" : map === "always" ? "always" : "off"}`, 0.635, 0.68, 0.145, map !== "off")] : []),
       btn("goto:back", "Back", 0.79, 0.68, 0.175),
     ],
-    lines: ["Click a place to stand there · Save this spot keeps where you stand, the way you face (name it at the desk)"],
+    lines: ["Click a place to stand there · Save this spot keeps where you stand, the way you face (name it at the desk)", "The plan on your left wrist: point at it and pull the trigger to stand there"],
   };
 }
 

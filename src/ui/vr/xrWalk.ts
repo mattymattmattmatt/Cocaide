@@ -41,6 +41,8 @@ import { btn, cameraPage, finishPage, gotoPage, VR_FINISHES, keysPage, NOTE_MAX,
 import { VrSunLight } from "./sunLight";
 import { canRecord, clock, VOICE_MAX_S, VoiceNote } from "./voiceNote";
 import { shootPano, withPanoXmp } from "./pano";
+import { MAP_SIZE, planRect, WristMap, type PlanRect } from "./wristMap";
+import { setVrPrefs } from "./vrPrefs";
 import { dropDrawCopy, hideInCopy, makeDrawCopy, type DrawCopy } from "./drawCopy";
 import type { Vec3 } from "../../doc/types";
 import type { RebuildView } from "../../worker/protocol";
@@ -270,6 +272,11 @@ export class XrWalk {
   private finished = new Map<string, Finished>();
   /** A spoken note being recorded on the keyboard, and when its clock was last drawn. */
   private voice: VoiceNote | null = null;
+  /** The floor plan on the left wrist, the model's square in plan, whether you are looking at it, and where the right ray meets it. */
+  private map = new WristMap();
+  private planBox: PlanRect | null = null;
+  private mapLooking = false;
+  private mapAt: THREE.Intersection | null = null;
   private voiceDrawn = 0;
   private lookMats = new Map<string, THREE.MeshStandardMaterial>();
   private gotoPageNo = 0;
@@ -423,6 +430,7 @@ export class XrWalk {
     scene.background = new THREE.Color(0xbfd9ef);
     this.light.start(this.host.sun?.() ?? { site: null, sun: null }, model, box, [this.ground, ...this.floor.children]);
     this.startNow = this.host.start() ?? defaultStart(box);
+    this.planBox = box.isEmpty() ? null : planRect([box.min.x, box.min.y], [box.max.x, box.max.y]);
     if (this.host.startInspecting?.()) this.toInspect(false);
     else this.toWalk(false);
     // What can be picked up, and what was moved and pinned before (drawn where they were proposed).
@@ -525,7 +533,11 @@ export class XrWalk {
     this.hold.position.set(0, 0, 0);
     this.hold.quaternion.identity();
     this.hold.scale.setScalar(1);
-    scene.remove(this.rig, this.lights, this.target, this.vignette, this.pointer, this.menuDot, this.menu.mesh);
+    scene.remove(this.rig, this.lights, this.target, this.vignette, this.pointer, this.menuDot);
+    this.menu.mesh.removeFromParent();
+    this.map.group.removeFromParent();
+    this.map.group.visible = false;
+    this.mapAt = null;
     this.menuOpen = false;
     this.dollhouse = null;
     this.rig.scale.setScalar(1);
@@ -1998,7 +2010,7 @@ export class XrWalk {
     }
     if (this.page === "finish") return show(finishPage({ group: this.finishGroup, look: this.finishLook, count: this.freshFinishes() }));
     if (this.page === "goto") {
-      const pg = gotoPage(this.places(), this.gotoPageNo);
+      const pg = gotoPage(this.places(), this.gotoPageNo, this.host.prefs().wristMap ?? "auto");
       this.gotoPageNo = pg.page;
       return show(pg);
     }
@@ -2019,6 +2031,7 @@ export class XrWalk {
     const tags = PIN_TAGS;
     this.menu.title = "Cocaide VR";
     this.menu.buttons = [
+      b("menuHand", this.host.prefs().menuOnHand ? "Float it" : "On my hand", 0.79, 0.015, 0.175, false, undefined, 0.075),
       ...tools.map(([t, l], i) => b(`tool:${t}`, l, 0.035 + i * 0.157, row(0.14), 0.147, this.tool === t)),
       ...this.measureButtons(b),
       ...tags.map((t, i) => b(`tag:${t}`, PIN_WORDS[t], 0.035 + i * 0.188, row(0.4), 0.178, this.pinTag === t && this.tool === "pin", `#${PIN_COLORS[t].toString(16).padStart(6, "0")}`)),
@@ -2057,12 +2070,24 @@ export class XrWalk {
     this.page = page === "main" && this.tool === "camera" ? "camera" : page === "main" && this.tool === "finish" ? "finish" : page;
     if (this.menuOpen) {
       this.layoutMenu();
-      const head = this.head();
-      const fwd = new THREE.Vector3(0, 0, -1).applyAxisAngle(UP, this.headYaw());
-      this.menu.mesh.position.copy(head).add(fwd.multiplyScalar(0.55)).add(new THREE.Vector3(0, -0.2, 0));
-      this.menu.mesh.lookAt(head.x, this.menu.mesh.position.y + 0.08, head.z);
-      this.host.scene.add(this.menu.mesh);
-    } else this.host.scene.remove(this.menu.mesh);
+      const m = this.menu.mesh;
+      const left = this.controller("left");
+      if (this.host.prefs().menuOnHand && left) {
+        // Held on the left hand like a tablet: above it, tilted towards you, small enough to hold; it goes where the hand goes.
+        left.grip.add(m);
+        m.position.set(0, 0.13, -0.02);
+        m.rotation.set(-0.75, 0, 0);
+        m.scale.setScalar(0.62);
+      } else {
+        const head = this.head();
+        const fwd = new THREE.Vector3(0, 0, -1).applyAxisAngle(UP, this.headYaw());
+        m.scale.setScalar(1);
+        m.rotation.set(0, 0, 0);
+        m.position.copy(head).add(fwd.multiplyScalar(0.55)).add(new THREE.Vector3(0, -0.2, 0));
+        m.lookAt(head.x, m.position.y + 0.08, head.z);
+        this.host.scene.add(m);
+      }
+    } else this.menu.mesh.removeFromParent();
     for (const c of this.controllers) this.hintFor(c);
   }
 
@@ -2130,6 +2155,19 @@ export class XrWalk {
         this.say(v.name);
       }
     } else if (id === "goto:save") this.saveSpot();
+    else if (id === "goto:map") {
+      const p = this.host.prefs();
+      const next = p.wristMap === "auto" ? "always" : p.wristMap === "always" ? "off" : "auto";
+      setVrPrefs({ ...p, wristMap: next });
+      this.say(next === "auto" ? "The plan shows when you look at your left wrist" : next === "always" ? "The plan stays on your left wrist" : "No plan on the wrist");
+    } else if (id === "menuHand") {
+      const p = this.host.prefs();
+      setVrPrefs({ ...p, menuOnHand: !p.menuOnHand });
+      // Put where it now belongs (closed and opened again, on the same page).
+      this.toggleMenu();
+      this.toggleMenu();
+      return void this.say(p.menuOnHand ? "The menu floats in front of you" : "The menu is on your left hand: point at it with the right");
+    }
     else if (id === "goto:prev") this.gotoPageNo = Math.max(0, this.gotoPageNo - 1);
     else if (id === "goto:next") this.gotoPageNo = (this.gotoPageNo + 1) % Math.max(1, Math.ceil((this.places().length + 1) / 10));
     else if (id === "sun:back") this.page = this.tool === "camera" ? "camera" : "main";
@@ -2225,7 +2263,7 @@ export class XrWalk {
 
   /** What a photo leaves out: hands, rays, the menu, labels, handles; pins and measures unless asked. */
   private photoHides(): THREE.Object3D[] {
-    const out: THREE.Object3D[] = [this.target, this.vignette, this.pointer, this.menuDot, this.menu.mesh, this.gizmo];
+    const out: THREE.Object3D[] = [this.target, this.vignette, this.pointer, this.menuDot, this.menu.mesh, this.gizmo, this.map.group];
     for (const c of this.controllers) out.push(c.grip, c.arc);
     if (this.toast) out.push(this.toast);
     if (this.faceHover) out.push(...this.faceHover.objs, this.faceHover.label);
@@ -2287,6 +2325,76 @@ export class XrWalk {
       }
       this.say(this.ao.on ? "Soft shading on: corners and the floor by walls darken a little" : "Soft shading off");
     }
+  }
+
+  // ------------------------------------------------------------------ the plan on the wrist
+
+  /** The wrist's plan shown or not (looking at the hand, or always), drawn again now and then, and where the right ray meets it. */
+  private updateMap(): void {
+    const m = this.map;
+    const p = this.host.prefs();
+    const mode = p.wristMap ?? "auto";
+    const left = this.controller("left");
+    if (left && m.group.parent !== left.grip) left.grip.add(m.group);
+    const can = !!left && !!this.planBox && !this.dollhouse && !this.inspecting && mode !== "off" && !(this.menuOpen && p.menuOnHand);
+    let show = false;
+    if (can && mode === "always") show = true;
+    else if (can) {
+      // Looking at the wrist: the board faces your eyes (a little hysteresis, so it doesn't flicker at the edge).
+      m.board.updateWorldMatrix(true, false);
+      const n = new THREE.Vector3(0, 0, 1).transformDirection(m.board.matrixWorld);
+      const toHead = this.head().sub(new THREE.Vector3().setFromMatrixPosition(m.board.matrixWorld)).normalize();
+      this.mapLooking = n.dot(toHead) > (this.mapLooking ? 0.55 : 0.75);
+      show = this.mapLooking;
+    }
+    if (show && this.planBox) {
+      const s = this.standing();
+      const now = performance.now();
+      if (!m.group.visible || now - m.drawnAt > 1500 || Math.abs(s.at[2] - m.drawnFloor) > 300) {
+        m.draw(this.host.renderer, this.host.scene, this.planBox, s.at[2], 1200, (q) => this.zup.localToWorld(new THREE.Vector3(...q)), this.mapHides());
+        m.drawnAt = now;
+      }
+      m.setYou(s.at[0], s.at[1], s.heading);
+    }
+    m.group.visible = show;
+    this.mapAt = null;
+    const r = this.controller("right");
+    if (show && r && !this.menuOpen) {
+      const ray = this.menuRay;
+      ray.ray.origin.setFromMatrixPosition(r.grip.matrixWorld);
+      ray.ray.direction.set(0, 0, -1).transformDirection(r.grip.matrixWorld);
+      this.mapAt = ray.intersectObject(m.board, false)[0] ?? null;
+    }
+    m.pointAt(this.mapAt?.uv ?? null);
+  }
+
+  /** What the wrist's plan leaves out: what a photo does, and the notes (pins and measures). */
+  private mapHides(): THREE.Object3D[] {
+    const out = [...this.photoHides(), ...this.keptMeasures];
+    for (const objs of this.pinObjs.values()) out.push(...objs);
+    for (const m of this.measures) out.push(...m.objs);
+    return out;
+  }
+
+  /** The trigger on the wrist's plan: stand there (on a floor at about your level), facing the way you face. */
+  private mapTeleport(uv: THREE.Vector2): void {
+    const xy = this.map.modelAt(uv);
+    if (!xy) return;
+    const feet = this.standing().at[2];
+    const z = this.floorUnder(xy, feet + 1500);
+    if (z === null) return void this.say("No floor there");
+    this.lift = 0;
+    const t = this.zup.localToWorld(new THREE.Vector3(xy[0], xy[1], z));
+    const head = this.head();
+    this.rig.position.add(new THREE.Vector3(head.x - t.x, -t.y, head.z - t.z));
+    this.rig.updateMatrixWorld(true);
+    this.pulse("right", 0.3, 20);
+  }
+
+  /** For tests: a spot on the wrist's plan (0–1 across and up) in the room, to aim at. */
+  mapWorldOf(u: number, v: number): number[] {
+    this.map.board.updateWorldMatrix(true, false);
+    return this.map.board.localToWorld(new THREE.Vector3((u - 0.5) * MAP_SIZE, (v - 0.5) * MAP_SIZE, 0)).toArray();
   }
 
   /** Where the right hand's ray meets the open menu, if it does. */
@@ -2419,6 +2527,7 @@ export class XrWalk {
       // A light tick in the hand as the pointer comes onto a button.
       if (hover) this.pulse("right", 0.12, 8);
     }
+    this.updateMap();
     for (const src of sources) {
       const gp = src.gamepad;
       const hand = src.handedness;
@@ -2441,6 +2550,8 @@ export class XrWalk {
       const tr = this.edge(hand, BUTTONS.trigger, btn(BUTTONS.trigger));
       if (hand === "right" && this.menuOpen) {
         if (tr === "press" && hover) this.menuPick(hover);
+      } else if (hand === "right" && this.mapAt) {
+        if (tr === "press" && this.mapAt.uv) this.mapTeleport(this.mapAt.uv);
       } else if (hand === "left" || this.tool === "teleport") {
         if (tr === "press") this.aiming = { hand };
         else if (tr === "release" && this.aiming?.hand === hand) {
@@ -2566,7 +2677,7 @@ export class XrWalk {
     if (r) {
       // The camera aims by itself: no ray, no ball where it lands, and the hand's own model put away for it.
       const holding = this.tool === "camera";
-      const tooled = !this.menuOpen && this.tool !== "teleport" && !holding;
+      const tooled = !this.menuOpen && !this.mapAt && this.tool !== "teleport" && !holding;
       if (r.knob) r.knob.visible = !holding;
       let len = this.menuOpen ? 2 : 0.6;
       // On the menu: the ray stops at the panel and is drawn over it, a ball where it lands (lit over a button), as
@@ -2576,6 +2687,7 @@ export class XrWalk {
       rayMat.depthTest = !this.menuOpen;
       rayMat.opacity = onMenu ? 0.9 : 0.55;
       r.ray.renderOrder = this.menuOpen ? 45 : 0;
+      if (!onMenu && this.mapAt) len = this.mapAt.distance;
       if (onMenu) {
         len = onMenu.distance;
         this.menuDot.position.copy(onMenu.point);
@@ -2679,6 +2791,7 @@ export class XrWalk {
     return {
       tool: this.tool,
       said: this.said,
+      map: { shown: this.map.group.visible, onIt: !!this.mapAt, rect: this.planBox, menuOnHand: !!this.menu.mesh.parent && this.menu.mesh.parent !== this.host.scene },
       finishes: [...this.finished.entries()].map(([key, f]) => ({ key, color: f.look.color, fresh: f.fresh, skin: !!f.skin?.parent })),
       snap: this.snap,
       pinTag: this.pinTag,

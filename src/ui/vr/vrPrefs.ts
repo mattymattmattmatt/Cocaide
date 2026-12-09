@@ -26,7 +26,13 @@ export interface VrPrefs {
    * and edges, harder work), "standard" the headset's own.
    */
   quality: VrQuality;
+  /** The menu held on the left hand (a panel above it, following it) instead of floating in front of you. */
+  menuOnHand: boolean;
+  /** The floor plan on the left wrist: shown when you look at the hand ("auto"), all the time, or never. */
+  wristMap: WristMapMode;
 }
+
+export type WristMapMode = "auto" | "always" | "off";
 
 export type VrQuality = "smooth" | "standard" | "sharp";
 /** The share of the headset's own resolution each quality draws at, and how much it lets the edges of view go soft. */
@@ -36,7 +42,7 @@ export const VR_QUALITY: Record<VrQuality, { scale: number; foveation: number }>
   sharp: { scale: 1.3, foveation: 0.4 },
 };
 
-export const DEFAULT_VR_PREFS: VrPrefs = { button: true, smooth: true, snapTurn: 30, speed: 1.4, showStart: true, vignette: true, cutAbove: 2300, quality: "standard" };
+export const DEFAULT_VR_PREFS: VrPrefs = { button: true, smooth: true, snapTurn: 30, speed: 1.4, showStart: true, vignette: true, cutAbove: 2300, quality: "standard", menuOnHand: false, wristMap: "auto" };
 const STORE_KEY = "cocaide.vrPrefs.v1";
 
 export function parseVrPrefs(raw: unknown): VrPrefs {
@@ -52,6 +58,8 @@ export function parseVrPrefs(raw: unknown): VrPrefs {
     vignette: r.vignette !== false,
     cutAbove: num(r.cutAbove, 1500, 4000, DEFAULT_VR_PREFS.cutAbove),
     quality: r.quality === "smooth" || r.quality === "sharp" ? r.quality : "standard",
+    menuOnHand: r.menuOnHand === true,
+    wristMap: r.wristMap === "always" || r.wristMap === "off" ? r.wristMap : "auto",
   };
 }
 

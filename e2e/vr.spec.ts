@@ -1307,3 +1307,46 @@ test("a 360° photo: the camera's 360° setting takes the whole view round you, 
   await expect(page.getByTestId("photo-pano").locator("canvas")).toBeVisible();
   await expect(page.getByTestId("photo-full")).toHaveCount(0);
 });
+
+test("the plan on the left wrist: shown (always, by the setting), the trigger on the deck in it stands you on the deck; the menu held on the left hand, then floating again", async ({ page }) => {
+  const doc = (await savedDocument(page)) as Record<string, unknown>;
+  doc.vr = { start: { at: [2000, 1000, 100], heading: 90 } };
+  const text = JSON.stringify(doc);
+  await page.evaluate((text) => {
+    localStorage.setItem("cocaide.document.v1", JSON.stringify({ text, savedText: text }));
+    localStorage.setItem("cocaide.vrPrefs.v1", JSON.stringify({ wristMap: "always" }));
+  }, text);
+  await page.reload();
+  await waitForRebuild(page);
+  type St = { menu: boolean; map: { shown: boolean; onIt: boolean; menuOnHand: boolean; rect: { x0: number; y0: number; size: number } | null } };
+  const st = () => page.evaluate("window.__cocaideViewport.vrState()") as Promise<St>;
+  const press = (id: string) => page.evaluate(`window.__cocaideViewport.vrPress(${JSON.stringify(id)})`);
+  await page.getByTestId("view-vr").click();
+  await expect.poll(async () => (await vr(page)).active).toBe(true);
+  await expect.poll(async () => (await st()).map.shown).toBe(true);
+  // The deck's middle (7500, 8000) on the plan: the right hand pointed at it there.
+  const r = (await st()).map.rect!;
+  const [u, v] = [(7500 - r.x0) / r.size, (8000 - r.y0) / r.size];
+  const w = (await page.evaluate(`window.__cocaideViewport.vrMapWorldOf(${u}, ${v})`)) as number[];
+  const from = [0.3, 1.2, -0.3];
+  const d = w.map((x, i) => x - from[i]);
+  const l = Math.hypot(...d);
+  const b = d.map((x) => x / l);
+  const q = [b[1], -b[0], 0, 1 - b[2]];
+  const ql = Math.hypot(...q);
+  await device(page, `const c = d.controllers.right; c.position.set(${from.join(",")}); c.quaternion.set(${q.map((x) => x / ql).join(",")});`);
+  await expect.poll(async () => (await st()).map.onIt).toBe(true);
+  await device(page, "d.controllers.right.updateButtonValue('trigger', 1);");
+  await page.waitForTimeout(200);
+  await device(page, "d.controllers.right.updateButtonValue('trigger', 0);");
+  await expect.poll(async () => Math.hypot((await vr(page)).standing!.at[0] - 7500, (await vr(page)).standing!.at[1] - 8000)).toBeLessThan(150);
+  expect(Math.abs((await vr(page)).standing!.at[2] - 600)).toBeLessThan(20); // on the deck, not the slab under it
+  // The menu on the left hand: it goes on the hand (the plan makes way), then back in front of you.
+  await press("menuHand");
+  await expect.poll(async () => (await st()).map.menuOnHand).toBe(true);
+  expect((await st()).map.shown).toBe(false);
+  await press("menuHand");
+  await expect.poll(async () => (await st()).map.menuOnHand).toBe(false);
+  expect((await st()).menu).toBe(true);
+  await hook(page, (h) => (h as unknown as { exitVr(): void }).exitVr());
+});
