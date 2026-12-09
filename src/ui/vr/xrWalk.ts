@@ -34,9 +34,10 @@
 // and comes back as it was when you leave.
 
 import * as THREE from "three";
-import { niceName, PIN_COLORS, PIN_TAGS, PIN_WORDS, type PinTag, type VrMove, type VrMeasure, type VrNotes, type VrPin, type VrSite, type VrStart, type VrSun, type VrView, freeViewName } from "../../doc/vr";
+import { niceName, PIN_COLORS, PIN_TAGS, PIN_WORDS, type PinTag, type VrMove, type VrMeasure, type VrNotes, type VrPin, type VrSite, type VrStart, type VrSun, type VrView, type VrFinish, freeViewName } from "../../doc/vr";
+import { appearanceKey, finishLight, sameAppearance, type Appearance } from "../../appearance";
 import { sunTimeText } from "../../geom/sun";
-import { btn, cameraPage, gotoPage, keysPage, showPage, sunButtonLabel, sunPage, typeKey, type MenuPage, type Typing } from "./vrMenus";
+import { btn, cameraPage, finishPage, gotoPage, VR_FINISHES, keysPage, showPage, sunButtonLabel, sunPage, typeKey, type MenuPage, type Typing } from "./vrMenus";
 import { VrSunLight } from "./sunLight";
 import { dropDrawCopy, hideInCopy, makeDrawCopy, type DrawCopy } from "./drawCopy";
 import type { Vec3 } from "../../doc/types";
@@ -85,7 +86,7 @@ export interface XrHost {
   project?(): string;
 }
 
-export type VrTool = "teleport" | "measure" | "pin" | "move" | "camera";
+export type VrTool = "teleport" | "measure" | "pin" | "move" | "camera" | "finish";
 
 /** A model point (mm, Z up) as the rig's child sees it (m, Y up). */
 export const toXr = (p: [number, number, number]) => new THREE.Vector3(p[0] / 1000, p[2] / 1000, -p[1] / 1000);
@@ -165,7 +166,9 @@ interface Placed {
   centre: Vec3;
   ghost: THREE.Mesh;
 }
-type Undo = { kind: "pin"; id: string } | { kind: "measure" } | { kind: "move"; was: Map<string, { move: Vec3; turn: number }> };
+type Undo = { kind: "pin"; id: string } | { kind: "measure" } | { kind: "move"; was: Map<string, { move: Vec3; turn: number }> } | { kind: "finish"; key: string; was: Finished | null };
+/** A finish on an item in VR: its look, and whether it was tried on this visit (to go to the document) or kept from before. */
+type Finished = { item: VrItem; look: Appearance; fresh: boolean; skin: THREE.Mesh | null };
 /** Each selected piece's move and turn when a drag or a turn began. */
 type Starts = Map<string, { move: Vec3; turn: number }>;
 const SELECTED = 0x30a46c;
@@ -256,7 +259,12 @@ export class XrWalk {
   private gizmo = new THREE.Group();
   /** Show / hide: what is hidden in VR (components in an assembly, bodies in a part), and the menu's page of it. */
   private hiddenGroups = new Set<string>();
-  private page: "main" | "show" | "keys" | "sun" | "camera" | "goto" = "main";
+  private page: "main" | "show" | "keys" | "sun" | "camera" | "goto" | "finish" = "main";
+  /** The Finish tool: the swatch group shown, the finish the trigger puts on (null: takes one off), what is finished. */
+  private finishGroup = 0;
+  private finishLook: Appearance | null = VR_FINISHES[0].swatches[0].appearance;
+  private finished = new Map<string, Finished>();
+  private lookMats = new Map<string, THREE.MeshStandardMaterial>();
   private gotoPageNo = 0;
   /** Places saved in this visit (Go to > Save this spot): to the document when you leave. */
   private newViews: VrView[] = [];
@@ -420,6 +428,11 @@ export class XrWalk {
       const it = itemOfMove(this.items, m);
       if (it) this.place(it, m.move, m.turn ?? 0, { move: m.move, turn: m.turn ?? 0 }, m.centre);
     }
+    // Finishes proposed before: shown on what they finish.
+    for (const f of notes.finishes) {
+      const it = itemOfMove(this.items, f);
+      if (it) this.setFinish(it, { item: it, look: f.look, fresh: false, skin: null });
+    }
     this.applyHidden();
     // Soft shading, as last chosen (on the first time).
     this.aoGround = box.isEmpty() ? -5 : box.min.z - 5;
@@ -467,6 +480,10 @@ export class XrWalk {
     }
     const pins = this.pins;
     // The measures taken (points and faces), kept for the desk.
+    // The finishes tried on, each body's last.
+    const finishes: VrFinish[] = [...this.finished.values()]
+      .filter((f) => f.fresh)
+      .map(({ item: it, look }) => ({ id: newId("finish"), body: it.partBody ?? it.body, ...(it.partBody !== undefined ? { component: it.body } : {}), look, centre: centreOf(it).map((v) => Math.round(v)) as Vec3, made: stamp() }));
     const measures: VrMeasure[] = this.measures.map((m) => ({ id: newId("measure"), a: m.a.map((v) => Math.round(v)) as Vec3, b: m.b.map((v) => Math.round(v)) as Vec3, ...(m.text ? { text: m.text } : {}), made: stamp() }));
     for (const c of this.controllers) {
       c.grip.removeFromParent();
@@ -511,7 +528,7 @@ export class XrWalk {
     this.host.onChange(false);
     const views = this.newViews;
     this.newViews = [];
-    if (pins.length || moves.length || measures.length || views.length) this.host.onDone({ pins, moves, measures, views });
+    if (pins.length || moves.length || measures.length || views.length || finishes.length) this.host.onDone({ pins, moves, measures, views, finishes });
     this.host.render();
   }
 
@@ -523,6 +540,10 @@ export class XrWalk {
       p.ghost.removeFromParent();
     }
     this.placed.clear();
+    for (const f of this.finished.values()) if (f.skin) this.dropSkin(f);
+    this.finished.clear();
+    for (const m of this.lookMats.values()) m.dispose();
+    this.lookMats.clear();
     for (const objs of this.pinObjs.values()) discard(objs);
     this.pinObjs.clear();
     for (const m of this.measures) discard(m.objs);
@@ -802,6 +823,8 @@ export class XrWalk {
       this.notesGroup.add(ghost);
       p = { item, move: [0, 0, 0], turn: 0, base: base ?? { move: [0, 0, 0], turn: 0 }, centre: centre ?? centreOf(item), ghost };
       this.placed.set(item.key, p);
+      // A finish tried on it before it moved: on its copy now, the skin gone.
+      if (this.finished.has(item.key)) this.drawFinish(item);
     }
     p.move = move;
     p.turn = turn;
@@ -844,6 +867,7 @@ export class XrWalk {
     const faces = [...this.placed.values()].flatMap((p) => p.item.faces);
     for (const it of this.items) if (this.hiddenGroups.has(it.body)) faces.push(...it.faces);
     for (const p of this.placed.values()) p.ghost.visible = !this.hiddenGroups.has(p.item.body);
+    for (const f of this.finished.values()) if (f.skin) f.skin.visible = !this.hiddenGroups.has(f.item.body);
     this.hide(faces.length ? faces : null);
   }
 
@@ -862,8 +886,98 @@ export class XrWalk {
     this.placeGizmo();
   }
 
-  /** The movable item a ray hits (the model's own mesh, or a moved copy). */
-  private itemAt(h: THREE.Intersection | null): VrItem | null {
+  // ------------------------------------------------------------------ finishes
+
+  /** How many finishes were tried on this visit. */
+  private freshFinishes(): number {
+    return [...this.finished.values()].filter((f) => f.fresh).length;
+  }
+
+  /** The material a finish is drawn with (one for each look, kept for the visit). */
+  private lookMaterial(look: Appearance, over: boolean): THREE.MeshStandardMaterial {
+    const key = `${appearanceKey(look)}|${over ? 1 : 0}`;
+    let m = this.lookMats.get(key);
+    if (!m) {
+      const l = finishLight(look.finish);
+      m = new THREE.MeshStandardMaterial({ color: new THREE.Color(look.color), roughness: l.roughness, metalness: l.metalness, ...(over ? { polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 } : {}) });
+      this.lookMats.set(key, m);
+    }
+    return m;
+  }
+
+  /** The trigger with the Finish tool: what the ray hits takes the finish (or, taking finishes off, loses the one it was given). */
+  private finishAt(c: Controller, hand: "left" | "right"): void {
+    const it = this.itemAt(this.cast(c, true), true);
+    if (!it) return void this.say("Point at a wall, a floor or a piece");
+    const was = this.finished.get(it.key) ?? null;
+    const look = this.finishLook;
+    if (!look) {
+      if (!was) return void this.say("No finish on that to take off");
+      this.setFinish(it, null);
+    } else {
+      if (was && sameAppearance(was.look, look)) return void this.say("Already that finish");
+      this.setFinish(it, { item: it, look, fresh: true, skin: null });
+    }
+    this.undo.push({ kind: "finish", key: it.key, was: was ? { ...was, skin: null } : null });
+    this.pulse(hand, 0.3, 20);
+    this.layoutMenuIfOpen();
+    const name = niceName(it.partBody ?? it.body);
+    this.say(look ? `${name}: ${VR_FINISHES.flatMap((g) => g.swatches).find((w) => sameAppearance(w.appearance, look))?.name ?? look.color}` : `${name}: as it was`);
+  }
+
+  /**
+   * An item drawn with a finish (null: as the model draws it). A piece moved in VR has its copy drawn in it; anything
+   * else gets a skin over its faces, drawn just in front of them, so rays, measures and teleporting still go to the
+   * model's own faces under it.
+   */
+  private setFinish(it: VrItem, f: Finished | null): void {
+    const old = this.finished.get(it.key);
+    if (old?.skin) this.dropSkin(old);
+    if (f) this.finished.set(it.key, { ...f, skin: null });
+    else this.finished.delete(it.key);
+    this.drawFinish(it);
+  }
+
+  /** An item's finish drawn as things stand: on its moved copy if it has one, else as a skin. */
+  private drawFinish(it: VrItem): void {
+    const f = this.finished.get(it.key);
+    const p = this.placed.get(it.key);
+    if (p) {
+      if (p.ghost.userData.base === undefined) p.ghost.userData.base = p.ghost.userData.own ?? p.ghost.material;
+      p.ghost.userData.own = f ? this.lookMaterial(f.look, false) : p.ghost.userData.base;
+      this.paintSelection();
+    }
+    if (!f) return;
+    if (f.skin) this.dropSkin(f);
+    if (p) return;
+    const view = this.host.view();
+    if (!view?.mesh) return;
+    const g = new THREE.BufferGeometry();
+    g.setAttribute("position", new THREE.BufferAttribute(itemTriangles(view, it), 3));
+    g.computeVertexNormals();
+    const skin = new THREE.Mesh(g, this.lookMaterial(f.look, true));
+    skin.raycast = () => {};
+    skin.receiveShadow = true;
+    skin.visible = !this.hiddenGroups.has(it.body);
+    skin.name = "vr-finish";
+    this.notesGroup.add(skin);
+    f.skin = skin;
+    this.ao.dirty();
+  }
+
+  private dropSkin(f: Finished): void {
+    f.skin?.removeFromParent();
+    f.skin?.geometry.dispose();
+    f.skin = null;
+  }
+
+  /** The menu drawn again if it is open (what a page says changed). */
+  private layoutMenuIfOpen(): void {
+    if (this.menuOpen) this.layoutMenu();
+  }
+
+  /** The movable item a ray hits (the model's own mesh, or a moved copy); any item, movable or not, with `any`. */
+  private itemAt(h: THREE.Intersection | null, any = false): VrItem | null {
     if (!h) return null;
     if (h.object.userData.item) return this.placed.get(h.object.userData.item as string)?.item ?? null;
     if (h.object !== this.host.mesh() || h.faceIndex === undefined || h.faceIndex === null) return null;
@@ -872,7 +986,7 @@ export class XrWalk {
     const tri = h.faceIndex * 3;
     const face = view.mesh.faceRanges.findIndex((r) => tri >= r.start && tri < r.start + r.count);
     const it = face >= 0 ? itemOfFace(this.items, face) : null;
-    return it?.movable ? it : null;
+    return it && (any || it.movable) ? it : null;
   }
 
   // Picking: the trigger on a piece selects it (green) or, selected, lets it go; the selection is a group.
@@ -1444,6 +1558,11 @@ export class XrWalk {
       discard(this.pinObjs.get(u.id) ?? []);
       this.pinObjs.delete(u.id);
       this.say("Pin taken back");
+    } else if (u.kind === "finish") {
+      const it = this.finished.get(u.key)?.item ?? u.was?.item;
+      if (it) this.setFinish(it, u.was);
+      this.layoutMenuIfOpen();
+      this.say(u.was ? "Finish put back" : "Finish taken off");
     } else if (u.kind === "measure") {
       const m = this.measures.pop();
       discard(m?.objs ?? []);
@@ -1813,6 +1932,7 @@ export class XrWalk {
       this.menu.draw();
       return;
     }
+    if (this.page === "finish") return show(finishPage({ group: this.finishGroup, look: this.finishLook, count: this.freshFinishes() }));
     if (this.page === "goto") {
       const pg = gotoPage(this.places(), this.gotoPageNo);
       this.gotoPageNo = pg.page;
@@ -1831,11 +1951,11 @@ export class XrWalk {
       const l = this.light;
       return show(sunPage({ site: l.site, siteGuessed: l.siteGuessed, when: l.when, playing: l.playing, shadows: l.shadows, ao: { on: this.ao.on, failure: this.ao.failure }, torch: this.torch.visible }));
     }
-    const tools: [VrTool, string][] = [["teleport", "Teleport"], ["measure", "Measure"], ["pin", "Pin"], ["move", "Move"], ["camera", "Camera"]];
+    const tools: [VrTool, string][] = [["teleport", "Teleport"], ["measure", "Measure"], ["pin", "Pin"], ["move", "Move"], ["finish", "Finish"], ["camera", "Camera"]];
     const tags = PIN_TAGS;
     this.menu.title = "Cocaide VR";
     this.menu.buttons = [
-      ...tools.map(([t, l], i) => b(`tool:${t}`, l, 0.035 + i * 0.188, row(0.14), 0.178, this.tool === t)),
+      ...tools.map(([t, l], i) => b(`tool:${t}`, l, 0.035 + i * 0.157, row(0.14), 0.147, this.tool === t)),
       ...this.measureButtons(b),
       ...tags.map((t, i) => b(`tag:${t}`, PIN_WORDS[t], 0.035 + i * 0.188, row(0.4), 0.178, this.pinTag === t && this.tool === "pin", `#${PIN_COLORS[t].toString(16).padStart(6, "0")}`)),
       b("showhide", this.hiddenGroups.size ? `Show / hide (${this.hiddenGroups.size} hidden)` : "Show / hide", 0.035, row(0.53), 0.3, this.hiddenGroups.size > 0),
@@ -1848,7 +1968,7 @@ export class XrWalk {
     ];
     const moved = [...this.placed.values()].filter((p) => Math.hypot(...p.move) > 0.5 || p.turn).length;
     this.menu.lines = [
-      `${this.pins.length} pin${this.pins.length === 1 ? "" : "s"} · ${moved} moved · ${this.measures.length} measured · kept for the desk when you leave`,
+      `${this.pins.length} pin${this.pins.length === 1 ? "" : "s"} · ${moved} moved · ${this.measures.length} measured · ${this.freshFinishes()} finished · kept for the desk when you leave`,
       this.dollhouse ? "Dollhouse: grip holds it · both grips turn and size it · trigger on a floor: stand there" : "Trigger: the tool · Grip: carry · A undo · B cut above · Y start",
     ];
     this.menu.draw();
@@ -1870,7 +1990,7 @@ export class XrWalk {
     if (this.menuOpen && this.typing && page === "main") return this.finishTyping();
     this.menuOpen = !this.menuOpen;
     // Holding the camera, the menu opens on its settings.
-    this.page = page === "main" && this.tool === "camera" ? "camera" : page;
+    this.page = page === "main" && this.tool === "camera" ? "camera" : page === "main" && this.tool === "finish" ? "finish" : page;
     if (this.menuOpen) {
       this.layoutMenu();
       const head = this.head();
@@ -1894,6 +2014,7 @@ export class XrWalk {
         this.placeGizmo();
       }
       if (this.tool === "camera") this.page = "camera";
+      else if (this.tool === "finish") this.page = "finish";
       else this.say(`${this.tool[0].toUpperCase()}${this.tool.slice(1)}`);
       this.holdCamera();
     } else if (id === "camera:menu") {
@@ -1912,7 +2033,20 @@ export class XrWalk {
     } else if (id === "showhide") {
       this.page = "show";
       this.showPage = 0;
-    } else if (id === "show:back" || id === "goto:back") this.page = "main";
+    } else if (id === "finish:menu" || id === "show:back" || id === "goto:back") this.page = "main";
+    else if (id === "finish:away") return this.toggleMenu();
+    else if (id.startsWith("finish:group:")) this.finishGroup = Number(id.slice(13)) || 0;
+    else if (id.startsWith("finish:look:")) {
+      const [g, i] = id.slice(12).split(":").map(Number);
+      const w = VR_FINISHES[g]?.swatches[i];
+      if (w) {
+        this.finishLook = w.appearance;
+        this.say(`${w.name}: trigger on what to finish`);
+      }
+    } else if (id === "finish:off") {
+      this.finishLook = null;
+      this.say("Trigger on a finish to take it off");
+    }
     else if (id === "goto") {
       this.page = "goto";
       this.gotoPageNo = 0;
@@ -2231,6 +2365,8 @@ export class XrWalk {
         if (tr === "press") void this.takePhoto();
       } else if (this.tool === "pin") {
         if (tr === "press") this.dropPin(c);
+      } else if (this.tool === "finish") {
+        if (tr === "press") this.finishAt(c, hand);
       } else if (this.tool === "move") {
         // The trigger picks pieces (and lets them go), or turns the selection on a handle; the grip moves it.
         if (tr === "press") {
@@ -2448,6 +2584,7 @@ export class XrWalk {
   state() {
     return {
       tool: this.tool,
+      finishes: [...this.finished.entries()].map(([key, f]) => ({ key, color: f.look.color, fresh: f.fresh, skin: !!f.skin?.parent })),
       snap: this.snap,
       pinTag: this.pinTag,
       menu: this.menuOpen,

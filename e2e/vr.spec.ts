@@ -1130,3 +1130,76 @@ test("Go to: a spot saved in VR is kept in the file, renamed at the desk, and st
   expect(Math.abs(((s.heading - 180 + 540) % 360) - 180)).toBeLessThan(5);
   await hook(page, (h) => (h as unknown as { exitVr(): void }).exitVr());
 });
+
+test("Finish: the wall painted sage in VR (a skin over it, the floor and wall still there to point at), kept as a proposal, shown again next visit, accepted at the desk as the wall's appearance", async ({ page }) => {
+  const doc = (await savedDocument(page)) as Record<string, unknown>;
+  doc.vr = { start: { at: [2000, 1000, 100], heading: 90 } };
+  const text = JSON.stringify(doc);
+  await page.evaluate((text) => localStorage.setItem("cocaide.document.v1", JSON.stringify({ text, savedText: text })), text);
+  await page.reload();
+  await waitForRebuild(page);
+  type St = { menu: boolean; finishes: { key: string; color: string; fresh: boolean; skin: boolean }[] };
+  const st = () => page.evaluate("window.__cocaideViewport.vrState()") as Promise<St>;
+  const press = (id: string) => page.evaluate(`window.__cocaideViewport.vrPress(${JSON.stringify(id)})`);
+  const click = async () => {
+    await device(page, "d.controllers.right.updateButtonValue('trigger', 1);");
+    await page.waitForTimeout(200);
+    await device(page, "d.controllers.right.updateButtonValue('trigger', 0);");
+    await page.waitForTimeout(200);
+  };
+  const aim = async (p: number[]) => {
+    const w = (await page.evaluate(`window.__cocaideViewport.vrWorldOf(${JSON.stringify(p)})`)) as number[];
+    const from = [0.3, 1.2, -0.3];
+    const d = w.map((v, i) => v - from[i]);
+    const l = Math.hypot(...d);
+    const b = d.map((v) => v / l);
+    const q = [b[1], -b[0], 0, 1 - b[2]];
+    const ql = Math.hypot(...q);
+    await device(page, `const c = d.controllers.right; c.position.set(${from.join(",")}); c.quaternion.set(${q.map((v) => v / ql).join(",")});`);
+    await page.waitForTimeout(200);
+  };
+  const closeMenu = async () => {
+    await device(page, "d.controllers.left.updateButtonValue('x-button', 1);");
+    await page.waitForTimeout(100);
+    await device(page, "d.controllers.left.updateButtonValue('x-button', 0);");
+    await expect.poll(async () => (await st()).menu).toBe(false);
+  };
+  await page.getByTestId("view-vr").click();
+  await expect.poll(async () => (await vr(page)).active).toBe(true);
+  await press("tool:finish");
+  await press("finish:look:0:3"); // Paint: Sage
+  await closeMenu();
+  await aim([2000, 2900, 1500]);
+  await click();
+  await expect.poll(async () => (await st()).finishes).toEqual([{ key: "wall", color: "#9caf88", fresh: true, skin: true }]);
+  // Undo takes it off, the trigger puts it back on.
+  await press("undo");
+  await expect.poll(async () => (await st()).finishes).toEqual([]);
+  await closeMenu();
+  await click();
+  await expect.poll(async () => (await st()).finishes.length).toBe(1);
+  await hook(page, (h) => (h as unknown as { exitVr(): void }).exitVr());
+  await expect.poll(async () => (await vr(page)).active).toBe(false);
+  type Kept = { vr?: { finishes?: { id: string; body: string; look: { color: string; finish?: string } }[] }; bodyAppearances?: Record<string, unknown> };
+  await expect.poll(async () => ((await savedDocument(page)) as Kept).vr?.finishes?.length).toBe(1);
+  const f = ((await savedDocument(page)) as Kept).vr!.finishes![0];
+  expect(f.body).toBe("wall");
+  expect(f.look).toEqual({ color: "#9caf88", finish: "matte" });
+
+  // Next visit: shown on the wall again (not tried on again: nothing new goes to the file).
+  await page.getByTestId("view-vr").click();
+  await expect.poll(async () => (await vr(page)).active).toBe(true);
+  await expect.poll(async () => (await st()).finishes).toEqual([{ key: "wall", color: "#9caf88", fresh: false, skin: true }]);
+  await hook(page, (h) => (h as unknown as { exitVr(): void }).exitVr());
+  await expect.poll(async () => (await vr(page)).active).toBe(false);
+  await page.waitForTimeout(300);
+  expect(((await savedDocument(page)) as Kept).vr?.finishes?.length).toBe(1);
+
+  // At the desk: listed, then accepted: the wall's own appearance, the proposal gone.
+  await expect(page.getByTestId("vr-review-chip")).toContainText("1 finish");
+  await page.getByTestId("vr-review-chip").click();
+  await expect(page.getByTestId(`vr-finish-${f.id}`)).toContainText("Sage");
+  await page.getByTestId(`vr-finish-accept-${f.id}`).click();
+  await expect.poll(async () => ((await savedDocument(page)) as Kept).bodyAppearances?.wall).toEqual({ color: "#9caf88", finish: "matte" });
+  expect(((await savedDocument(page)) as Kept).vr?.finishes).toBeUndefined();
+});

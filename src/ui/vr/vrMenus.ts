@@ -3,6 +3,7 @@
 // (./vrText) and VR does what their buttons say (./xrWalk).
 
 import type { VrSite } from "../../doc/vr";
+import { sameAppearance, SWATCH_GROUPS, type Appearance, type Swatch } from "../../appearance";
 import { sunriseSunset, sunTimeText, type SunTime } from "../../geom/sun";
 import { FOCAL_MAX, FOCAL_MIN, LENSES, LEVEL_WORDS, lensText, SHAPES, type Level, type Shape } from "./vrCamera";
 import type { PanelButton } from "./vrText";
@@ -149,6 +150,59 @@ export function cameraPage(c: CameraPageState): MenuPage {
         : c.level === "upright"
           ? "Upright: the camera stays level and the frame shifts, so walls stay straight up"
           : "Kept in this browser: open Photos at the desk to download or share them",
+    ],
+  };
+}
+
+// ------------------------------------------------------------------ Finishes
+
+/** The finishes VR offers, a group to a tab: house paints first, then the picker's neutrals, metals, timbers and colours (not glass: a see-through finish can't be shown over the surface it replaces). */
+export const VR_FINISHES: { name: string; swatches: Swatch[] }[] = [
+  {
+    name: "Paint",
+    swatches: [
+      { name: "Warm white", appearance: { color: "#f1ece1", finish: "matte" } },
+      { name: "Off white", appearance: { color: "#e6e1d3", finish: "matte" } },
+      { name: "Greige", appearance: { color: "#b9b0a1", finish: "matte" } },
+      { name: "Sage", appearance: { color: "#9caf88", finish: "matte" } },
+      { name: "Eucalypt", appearance: { color: "#6f8f7d", finish: "matte" } },
+      { name: "Terracotta", appearance: { color: "#c0694a", finish: "matte" } },
+      { name: "Dusty blue", appearance: { color: "#7d98ad", finish: "matte" } },
+      { name: "Charcoal", appearance: { color: "#3d3f43", finish: "matte" } },
+      { name: "Concrete", appearance: { color: "#a3a29d", finish: "matte" } },
+      { name: "Brick", appearance: { color: "#9a4f3a", finish: "matte" } },
+    ],
+  },
+  ...SWATCH_GROUPS.filter((g) => g.name !== "Clear").map((g) => ({ name: g.name, swatches: g.swatches.slice(0, 10) })),
+];
+
+export interface FinishPageState {
+  group: number;
+  /** The finish the trigger puts on; null: the trigger takes one off. */
+  look: Appearance | null;
+  /** Finishes tried on this visit. */
+  count: number;
+}
+
+/** The Finish page: a tab a group, its swatches (two rows of five, each in its colour), taking one off, back to the menu. */
+export function finishPage(f: FinishPageState): MenuPage {
+  const g = VR_FINISHES[Math.min(f.group, VR_FINISHES.length - 1)];
+  const name = f.look ? (VR_FINISHES.flatMap((x) => x.swatches).find((w) => sameAppearance(w.appearance, f.look))?.name ?? f.look.color) : null;
+  const x5 = (i: number) => 0.035 + i * 0.188;
+  return {
+    title: `Finish · ${name ?? "taking finishes off"}`,
+    field: null,
+    buttons: [
+      ...VR_FINISHES.map((x, i) => btn(`finish:group:${i}`, x.name, x5(i), 0.13, 0.178, i === f.group)),
+      ...g.swatches.map((w, i) => btn(`finish:look:${f.group}:${i}`, w.name, x5(i % 5), 0.27 + Math.floor(i / 5) * 0.12, 0.178, !!f.look && sameAppearance(w.appearance, f.look), w.appearance.color)),
+      btn("finish:off", "Take a finish off", 0.035, 0.53, 0.455, !f.look),
+      btn("undo", "Undo", 0.51, 0.53, 0.455),
+      btn("finish:menu", "◀ Menu", x4(0), 0.66, W4),
+      btn("finish:away", "Done", x4(3), 0.66, W4),
+    ],
+    lines: [
+      f.look ? `Trigger on a wall, a floor or a piece: ${name} on all of it` : "Trigger on something finished this visit: back as it was",
+      `${f.count} finished · kept for the desk when you leave, to accept or reject`,
     ],
   };
 }

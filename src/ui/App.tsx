@@ -43,7 +43,7 @@ import { AskPopover } from "./ask/AskPopover";
 import { AskSettingsDialog, type SettingsTab } from "./ask/AskSettingsDialog";
 import { useVrPrefs } from "./vr/vrPrefs";
 import type { VrViewProps } from "./vr/types";
-import { acceptMove, acceptMoves, replaceNotes, vrNotesOf, vrStartOf, vrSunOf, withNotes, type VrNotes, type VrSettings } from "../doc/vr";
+import { acceptFinishes, acceptMove, acceptMoves, replaceNotes, vrNotesOf, vrStartOf, vrSunOf, withNotes, type VrNotes, type VrSettings } from "../doc/vr";
 import { VrReview } from "./vr/VrReview";
 import { PhotoGallery } from "./photos/PhotoGallery";
 import { usePhotos } from "./photos/usePhotos";
@@ -468,13 +468,18 @@ export function App() {
   // look being tried in the picker (a swatch under the pointer, a drag) shown over them.
   const viewShown = (!previewDoc && pickView) || view;
   const [lookTry, setLookTry] = useState<{ targets: LookTarget[]; look: Appearance | null } | null>(null);
+  // The VR notes shown in the view or not (moves' ghosts, pins, measures, finishes tried in VR).
+  const [vrNotesHidden, setVrNotesHidden] = useState(false);
   const appearances = useMemo(() => {
     if (!viewShown) return null;
-    const base = shown ?? d.doc;
+    const shownDoc = shown ?? d.doc;
+    // Finishes tried in VR, while the VR notes are shown: drawn as accepting them would make them.
+    const proposed = shownDoc && !vrNotesHidden ? vrNotesOf(shownDoc).finishes : [];
+    const base = proposed.length && shownDoc ? acceptFinishes(shownDoc as Record<string, unknown>, proposed.map((f) => f.id)).doc : shownDoc;
     const tried = lookTry && base ? (withLook(base as RawDocument, lookTry.targets, lookTry.look) ?? base) : base;
     const looks = faceAppearances(tried, viewShown.faces);
     return looks.some(Boolean) ? looks : null;
-  }, [shown, d.doc, viewShown, lookTry]);
+  }, [shown, d.doc, viewShown, lookTry, vrNotesHidden]);
   /** Gives the targets this look: one edit, one undo step, however many there are. */
   const runLook = (targets: readonly LookTarget[], a: Appearance | null) => {
     if (targets.length === 1) return run(lookCommand(targets[0], a));
@@ -937,7 +942,6 @@ export function App() {
     }
     return d.dispatch({ type: "setVr", vr: Object.keys(next).length ? (next as VrSettings) : null });
   };
-  const [vrNotesHidden, setVrNotesHidden] = useState(false);
   // Photos taken in VR and on a phone's walk (kept in this browser), and their gallery.
   const walkPhotos = usePhotos();
   const [photosOpen, setPhotosOpen] = useState(false);
@@ -946,6 +950,16 @@ export function App() {
   const setVrNotes = (notes: Partial<VrNotes>) => {
     const problem = d.dispatch({ type: "setVr", vr: replaceNotes(vrSettings(), notes) });
     if (problem) setNotice({ kind: "error", text: problem });
+  };
+  /** Finishes tried in VR made real (each its body's appearance): one change, one undo step. */
+  const acceptVrFinishes = (ids: string[]) => {
+    if (!doc) return;
+    const r = acceptFinishes(doc as Record<string, unknown>, ids);
+    if (r.doc !== doc) d.replaceDoc(r.doc as RawDocument);
+    const n = ids.length - r.errors.length;
+    const bad = r.errors.length ? ` ${r.errors.length} could not be accepted: ${r.errors.join("; ")}.` : "";
+    const note = r.notes.length ? ` Note: ${r.notes.join("; ")}.` : "";
+    setNotice({ kind: bad || note ? "error" : "info", text: `Accepted ${n} finish${n === 1 ? "" : "es"}: now the bodies' appearance in the model (undo takes ${n === 1 ? "it" : "them"} back).${bad}${note}` });
   };
   /** The view gliding to a note picked in the review panel (the token makes the same one go again). */
   const [vrFocus, setVrFocus] = useState<{ at: [number, number, number]; radius: number; token: number } | null>(null);
@@ -976,6 +990,11 @@ export function App() {
       onPinText={(id, text) => setVrNotes({ pins: vrNotes.pins.map((p) => (p.id !== id ? p : text ? { ...p, text } : (({ text: _t, ...rest }) => rest)(p))) })}
       onPinDone={(id, done) => setVrNotes({ pins: vrNotes.pins.map((p) => (p.id !== id ? p : done ? { ...p, done } : (({ done: _d, ...rest }) => rest)(p))) })}
       onPinDelete={(id) => setVrNotes({ pins: vrNotes.pins.filter((p) => p.id !== id) })}
+      finishes={vrNotes.finishes}
+      onFinishAccept={(id) => acceptVrFinishes([id])}
+      onFinishesAccept={() => acceptVrFinishes(vrNotes.finishes.map((f) => f.id))}
+      onFinishReject={(id) => setVrNotes({ finishes: vrNotes.finishes.filter((f) => f.id !== id) })}
+      onFinishesReject={() => setVrNotes({ finishes: [] })}
       measures={vrNotes.measures}
       onMeasureDelete={(id) => setVrNotes({ measures: vrNotes.measures.filter((m) => m.id !== id) })}
       onMeasuresClear={() => setVrNotes({ measures: [] })}
@@ -998,6 +1017,7 @@ export function App() {
     moves: vrNotes.moves,
     measures: vrNotes.measures,
     views: vrNotes.views,
+    finishes: vrNotes.finishes,
     notesHidden: vrNotesHidden,
     focus: vrFocus,
     photoCount: walkPhotos.length,
@@ -1005,7 +1025,7 @@ export function App() {
     onNotes: (notes) => {
       const problem = d.dispatch({ type: "setVr", vr: withNotes(vrSettings(), notes) });
       const count = (n: number, one: string) => (n ? `${n} ${one}${n === 1 ? "" : "s"}` : "");
-      const what = [count(notes.pins?.length ?? 0, "pin"), count(notes.moves?.length ?? 0, "move"), count(notes.measures?.length ?? 0, "measure"), count(notes.views?.length ?? 0, "place")].filter(Boolean).join(", ");
+      const what = [count(notes.pins?.length ?? 0, "pin"), count(notes.moves?.length ?? 0, "move"), count(notes.measures?.length ?? 0, "measure"), count(notes.views?.length ?? 0, "place"), (notes.finishes?.length ? `${notes.finishes.length} finish${notes.finishes.length === 1 ? "" : "es"}` : "")].filter(Boolean).join(", ");
       setNotice(problem ? { kind: "error", text: problem } : { kind: "info", text: `From VR: ${what}, kept as notes (VR notes, at the top of the view). Save the file to keep them.` });
     },
     onPlaced: (start) => {

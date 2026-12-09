@@ -7,7 +7,8 @@
 
 import { placementOf, pointFrom, apply, transpose, fromEuler, mul, written } from "../assembly/transform";
 import { isMeshPart } from "../mesh/meshPart";
-import type { Vec3 } from "./types";
+import { asAppearance } from "../appearance";
+import type { Appearance, Vec3 } from "./types";
 
 export interface VrStart {
   at: Vec3;
@@ -52,12 +53,28 @@ export interface VrView {
   heading: number;
 }
 
-/** What VR leaves in the document for the desk: pins, moved furniture, measures, and places saved to go back to. */
+/**
+ * A finish tried on in VR (a wall painted sage, a bench in oak), kept as a proposal: accepted at the desk it becomes
+ * the body's appearance (on the part that holds it, in an assembly).
+ */
+export interface VrFinish {
+  id: string;
+  /** The body (its name on its part, in an assembly) and, in an assembly, the component it was seen in. */
+  body: string;
+  component?: string;
+  look: Appearance;
+  /** The body's middle (model mm): where the desk looks to show it. */
+  centre: Vec3;
+  made?: string;
+}
+
+/** What VR leaves in the document for the desk: pins, moved furniture, measures, places saved to go back to, finishes. */
 export interface VrNotes {
   pins: VrPin[];
   moves: VrMove[];
   measures: VrMeasure[];
   views: VrView[];
+  finishes: VrFinish[];
 }
 
 /** A body moved in VR: which one (in an assembly, the component it is in and its own name on its part), how far, how much turned about its middle. */
@@ -102,6 +119,7 @@ export interface VrSettings {
   moves?: VrMove[];
   measures?: VrMeasure[];
   views?: VrView[];
+  finishes?: VrFinish[];
 }
 
 const num = (v: unknown) => typeof v === "number" && Number.isFinite(v);
@@ -111,7 +129,7 @@ const obj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "o
 /** What is wrong with a document's `vr`, as [path, message] pairs (none when it is right). */
 export function vrProblems(raw: unknown): [string, string][] {
   const out: [string, string][] = [];
-  const fields = ["start", "site", "sun", "pins", "moves", "measures", "views"];
+  const fields = ["start", "site", "sun", "pins", "moves", "measures", "views", "finishes"];
   if (!obj(raw)) return [["vr", `must be an object: { ${fields.map((f) => `${f}?`).join(", ")} }`]];
   for (const k of Object.keys(raw)) if (!fields.includes(k)) out.push(["vr", `unknown field "${k}" (allowed: ${fields.join(", ")})`]);
   const keys = (o: Record<string, unknown>, path: string, allowed: string[]) => {
@@ -150,7 +168,7 @@ export function vrProblems(raw: unknown): [string, string][] {
     }
   }
   const ids = new Set<string>();
-  const list = (key: "pins" | "moves" | "measures" | "views", check: (o: Record<string, unknown>, path: string) => void) => {
+  const list = (key: "pins" | "moves" | "measures" | "views" | "finishes", check: (o: Record<string, unknown>, path: string) => void) => {
     const v = raw[key];
     if (v === undefined) return;
     if (!Array.isArray(v)) return void out.push([`vr.${key}`, "must be a list"]);
@@ -191,6 +209,13 @@ export function vrProblems(raw: unknown): [string, string][] {
     if (!vec(o.at)) out.push([`${path}.at`, "must be a point [x, y, z] (mm): where you stand, on the floor"]);
     if (!num(o.heading)) out.push([`${path}.heading`, "must be degrees counter-clockwise from +X: the way you face"]);
   });
+  list("finishes", (o, path) => {
+    keys(o, path, ["id", "body", "component", "look", "centre", "made"]);
+    if (typeof o.body !== "string" || !o.body) out.push([`${path}.body`, "must be the name of a body"]);
+    if (o.component !== undefined && (typeof o.component !== "string" || !o.component)) out.push([`${path}.component`, "must be the id of a component"]);
+    if (!asAppearance(o.look)) out.push([`${path}.look`, 'must be an appearance: { color: "#rrggbb", opacity?, finish? }']);
+    if (!vec(o.centre)) out.push([`${path}.centre`, "must be a point [x, y, z] (mm): the body's middle"]);
+  });
   return out;
 }
 
@@ -212,7 +237,7 @@ export function vrStartOf(doc: unknown): VrStart | null {
 /** The document's VR notes (none when it has none, or they are not valid). */
 export function vrNotesOf(doc: unknown): VrNotes {
   const vr = vrOf(doc);
-  return { pins: vr?.pins ?? [], moves: vr?.moves ?? [], measures: vr?.measures ?? [], views: vr?.views ?? [] };
+  return { pins: vr?.pins ?? [], moves: vr?.moves ?? [], measures: vr?.measures ?? [], views: vr?.views ?? [], finishes: vr?.finishes ?? [] };
 }
 
 /**
@@ -226,6 +251,11 @@ export function withNotes(vr: VrSettings | undefined, add: Partial<VrNotes>): Vr
   if (pins.length) next.pins = [...(vr?.pins ?? []), ...pins];
   if (add.measures?.length) next.measures = [...(vr?.measures ?? []), ...add.measures];
   if (add.views?.length) next.views = [...(vr?.views ?? []), ...add.views];
+  // A body finished again: the newest finish in place of the one it had.
+  if (add.finishes?.length) {
+    const same = (a: VrFinish, b: VrFinish) => a.body === b.body && a.component === b.component;
+    next.finishes = [...(vr?.finishes ?? []).filter((f) => !add.finishes!.some((g) => same(f, g))), ...add.finishes];
+  }
   if (moves.length) {
     const all = [...(vr?.moves ?? [])];
     for (const m of moves) {
@@ -341,7 +371,7 @@ export function acceptMoves(doc: Doc, ids: string[]): { doc: Doc; notes: string[
 /** The `vr` settings with these notes in place of what it had (empty lists dropped); null when nothing is left. */
 export function replaceNotes(vr: VrSettings | undefined, notes: Partial<VrNotes>): VrSettings | null {
   const next: VrSettings = { ...(vr ?? {}) };
-  for (const k of ["pins", "moves", "measures", "views"] as const) {
+  for (const k of ["pins", "moves", "measures", "views", "finishes"] as const) {
     if (!(k in notes)) continue;
     const list = notes[k] ?? [];
     if (list.length) (next as Record<string, unknown>)[k] = list;
@@ -356,4 +386,52 @@ export function freeViewName(views: VrView[], base = "Spot"): string {
   let n = 1;
   while (used.has(`${base} ${n}`)) n++;
   return `${base} ${n}`;
+}
+
+/**
+ * A finish tried on in VR made real: the body's appearance (`bodyAppearances`) on the part that holds it (in an
+ * assembly, its part: every copy of the part changes, said in the note; a .glb model's component takes it as its own
+ * appearance), and the proposal gone.
+ */
+export function acceptFinish(doc: Doc, id: string): { doc: Doc; note?: string } | { error: string } {
+  const vr = vrOf(doc);
+  const f = vr?.finishes?.find((x) => x.id === id);
+  if (!vr || !f) return { error: `no VR finish "${id}"` };
+  const look = asAppearance(f.look)!;
+  const rest = (vr.finishes ?? []).filter((x) => x.id !== id);
+  const nextVr: VrSettings = { ...vr, ...(rest.length ? { finishes: rest } : {}) };
+  if (!rest.length) delete nextVr.finishes;
+  const withVr = (out: Doc): Doc => (Object.keys(nextVr).length ? { ...out, vr: nextVr } : (({ vr: _drop, ...r }) => r)(out));
+  const onBody = (part: Doc): Doc => ({ ...part, bodyAppearances: { ...(obj(part.bodyAppearances) ? part.bodyAppearances : {}), [f.body]: look } });
+  if (!f.component) return { doc: withVr(onBody(doc)) };
+  const asm = obj(doc.assembly) ? doc.assembly : null;
+  const comps = asm && Array.isArray(asm.components) ? (asm.components as Doc[]) : [];
+  const k = comps.find((c) => c.id === f.component);
+  if (!asm || !k) return { error: `the component ${f.component} is not in the assembly any more` };
+  const parts = obj(asm.parts) ? (asm.parts as Record<string, Doc>) : {};
+  const partKey = String(k.part);
+  if (partKey !== "self" && isMeshPart(parts[partKey])) {
+    return { doc: withVr({ ...doc, assembly: { ...asm, components: comps.map((c) => (c.id === k.id ? { ...c, appearance: look } : c)) } }) };
+  }
+  const uses = comps.filter((c) => c.part === k.part).length;
+  const note = uses > 1 ? `${partKey} is used ${uses} times: every copy of ${niceName(f.body)} takes the finish` : undefined;
+  if (partKey === "self") return { doc: withVr(onBody(doc)), ...(note ? { note } : {}) };
+  if (!parts[partKey]) return { error: `the part ${partKey} is not in the file` };
+  return { doc: withVr({ ...doc, assembly: { ...asm, parts: { ...parts, [partKey]: onBody(parts[partKey]) } } }), ...(note ? { note } : {}) };
+}
+
+/** Several finishes accepted at once, as acceptMoves does moves. */
+export function acceptFinishes(doc: Doc, ids: string[]): { doc: Doc; notes: string[]; errors: string[] } {
+  let cur = doc;
+  const notes: string[] = [];
+  const errors: string[] = [];
+  for (const id of ids) {
+    const r = acceptFinish(cur, id);
+    if ("error" in r) errors.push(r.error);
+    else {
+      cur = r.doc;
+      if (r.note && !notes.includes(r.note)) notes.push(r.note);
+    }
+  }
+  return { doc: cur, notes, errors };
 }

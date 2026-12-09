@@ -5,7 +5,9 @@
 // step) or rejected. Collapsed it is a chip at the top of the view.
 
 import { useState } from "react";
-import { niceName, PIN_COLORS, PIN_WORDS, type VrMeasure, type VrMove, type VrPin } from "../../doc/vr";
+import { niceName, PIN_COLORS, PIN_WORDS, type VrFinish, type VrMeasure, type VrMove, type VrPin } from "../../doc/vr";
+import { swatchName } from "../../appearance";
+import { VR_FINISHES } from "./vrMenus";
 import type { Vec3 } from "../../doc/types";
 import { Icon } from "../icons";
 
@@ -32,18 +34,30 @@ export interface VrReviewProps {
   onMeasuresClear(): void;
   /** Look at a note in the view: a point (mm) and how much round it to show. */
   onFocus(at: Vec3, radius: number): void;
+  /** Finishes tried on in VR: accepted (the body's appearance) or rejected, one or all. */
+  finishes: VrFinish[];
+  onFinishAccept(id: string): void;
+  onFinishReject(id: string): void;
+  onFinishesAccept(): void;
+  onFinishesReject(): void;
   /** Open from the start (the phone viewer's VR notes sheet). */
   startOpen?: boolean;
 }
 
+/** A finish's name: VR's swatch or the picker's, else its colour. */
+function finishName(f: VrFinish): string {
+  const vr = VR_FINISHES.flatMap((g) => g.swatches).find((w) => w.appearance.color === f.look.color && (w.appearance.finish ?? "satin") === (f.look.finish ?? "satin"));
+  return vr?.name ?? swatchName(f.look) ?? f.look.color;
+}
+
 export function VrReview(p: VrReviewProps) {
   const [open, setOpen] = useState(!!p.startOpen);
-  const n = p.pins.length + p.moves.length + p.measures.length;
+  const n = p.pins.length + p.moves.length + p.measures.length + p.finishes.length;
   if (!n) return null;
   const open_ = p.pins.filter((x) => !x.done).length;
-  const count = (k: number, one: string) => (k ? `${k} ${one}${k === 1 ? "" : "s"}` : "");
+  const count = (k: number, one: string) => (k ? `${k} ${one}${k === 1 ? "" : one.endsWith("sh") ? "es" : "s"}` : "");
   const pinWords = p.pins.length ? (open_ < p.pins.length ? `${open_} of ${p.pins.length} pins open` : count(p.pins.length, "pin")) : "";
-  const summary = [count(p.moves.length, "move"), pinWords, count(p.measures.length, "measure")].filter(Boolean).join(", ");
+  const summary = [count(p.moves.length, "move"), count(p.finishes.length, "finish"), pinWords, count(p.measures.length, "measure")].filter(Boolean).join(", ");
   // Open pins first, those dealt with after (each lot as dropped).
   const pins = [...p.pins.filter((x) => !x.done), ...p.pins.filter((x) => x.done)];
   const look = (at: Vec3, radius: number, label: string, testid: string) => (
@@ -53,7 +67,7 @@ export function VrReview(p: VrReviewProps) {
   );
   return (
     <div className={`vr-review${open ? " open" : ""}`} data-testid="vr-review">
-      <button className="vr-review-chip" onClick={() => setOpen(!open)} title="What was pinned and moved in VR: notes to read, moves to accept or reject" data-testid="vr-review-chip">
+      <button className="vr-review-chip" onClick={() => setOpen(!open)} title="What was pinned, moved and finished in VR: notes to read, moves and finishes to accept or reject" data-testid="vr-review-chip">
         <Icon name="perspective" size={13} />
         VR notes: {summary}
         <Icon name="chevronRight" size={11} className={open ? "open" : ""} />
@@ -94,6 +108,45 @@ export function VrReview(p: VrReviewProps) {
                     Accept
                   </button>
                   <button className="small" onClick={() => p.onReject(m.id)} title="Leave it where it was" data-testid={`vr-reject-${m.id}`}>
+                    Reject
+                  </button>
+                </span>
+              </li>
+            ))}
+          </ul>
+          {p.finishes.length > 0 && (
+            <h3>
+              Finishes tried in VR (shown in the view){" "}
+              {p.finishes.length > 1 && (
+                <>
+                  <button className="link" onClick={p.onFinishesAccept} data-testid="vr-finishes-accept">
+                    Accept all
+                  </button>{" "}
+                  <button className="link" onClick={p.onFinishesReject} data-testid="vr-finishes-reject">
+                    Reject all
+                  </button>
+                </>
+              )}
+            </h3>
+          )}
+          <ul>
+            {p.finishes.map((f) => (
+              <li key={f.id} className="vr-review-move" data-testid={`vr-finish-${f.id}`}>
+                <div>
+                  {look(f.centre, 2500, niceName(f.body), `vr-look-${f.id}`)}
+                  <span className="vr-pin-dot" style={{ background: f.look.color }} />
+                  <strong title={f.body}>{niceName(f.body)}</strong>
+                  {f.component && <span className="muted"> in {f.component}</span>}
+                  <div className="muted small">
+                    {finishName(f)}
+                    {f.made ? ` · ${f.made.replace("T", " ")}` : ""}
+                  </div>
+                </div>
+                <span className="vr-review-actions">
+                  <button className="primary small" onClick={() => p.onFinishAccept(f.id)} title="Give it this finish in the model: its body's appearance" data-testid={`vr-finish-accept-${f.id}`}>
+                    Accept
+                  </button>
+                  <button className="small" onClick={() => p.onFinishReject(f.id)} title="Leave it as it was" data-testid={`vr-finish-reject-${f.id}`}>
                     Reject
                   </button>
                 </span>

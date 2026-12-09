@@ -154,3 +154,39 @@ describe("places saved in VR", () => {
     expect(freeViewName([])).toBe("Spot 1");
   });
 });
+
+import { acceptFinish, acceptFinishes } from "../src/doc/vr";
+
+describe("finishes tried in VR", () => {
+  const f = (id: string, body: string, color: string, component?: string) => ({ id, body, ...(component ? { component } : {}), look: { color, finish: "matte" as const }, centre: [0, 0, 0] as [number, number, number] });
+  it("are checked; the newest finish of a body replaces the one it had", () => {
+    const vr = withNotes(withNotes(undefined, { finishes: [f("a", "wall", "#9caf88")] }), { finishes: [f("b", "wall", "#c0694a"), f("c", "floor", "#a3a29d")] });
+    expect(vrProblems(vr)).toEqual([]);
+    expect(vr.finishes!.map((x) => x.id)).toEqual(["b", "c"]);
+    expect(vrProblems({ finishes: [{ id: "x", body: "wall", look: { color: "green" }, centre: [0, 0, 0] }] }).map(([p]) => p)).toEqual(["vr.finishes[0].look"]);
+  });
+  it("accepted on a part: the body's appearance, the proposal gone (the vr settings too when nothing is left)", () => {
+    const doc = { ...base, vr: { finishes: [f("a", "wall", "#9caf88")] } };
+    const r = acceptFinish(doc, "a");
+    expect("doc" in r && r.doc).toEqual({ ...base, bodyAppearances: { wall: { color: "#9caf88", finish: "matte" } } });
+    expect(acceptFinish(doc, "nope")).toEqual({ error: 'no VR finish "nope"' });
+  });
+  it("accepted in an assembly: on the component's part (every copy, said in a note); a .glb model's component takes it itself", () => {
+    const glb = { version: 1, units: "mm", name: "chair", mesh: { glb: "AA==" }, features: [] };
+    const doc = {
+      ...base,
+      assembly: {
+        parts: { frame: { ...base, name: "frame" }, chair: glb },
+        components: [{ id: "f1", part: "frame" }, { id: "f2", part: "frame" }, { id: "c1", part: "chair" }],
+      },
+      vr: { finishes: [f("a", "post", "#3d3f43", "f1"), f("b", "chair", "#b98a55", "c1")] },
+    };
+    const r = acceptFinishes(doc, ["a", "b"]);
+    const out = r.doc as typeof doc & { assembly: { parts: { frame: { bodyAppearances?: unknown } }; components: { appearance?: unknown }[] } };
+    expect(r.errors).toEqual([]);
+    expect(out.assembly.parts.frame.bodyAppearances).toEqual({ post: { color: "#3d3f43", finish: "matte" } });
+    expect(r.notes[0]).toMatch(/frame is used 2 times/);
+    expect(out.assembly.components[2].appearance).toEqual({ color: "#b98a55", finish: "matte" });
+    expect("vr" in out).toBe(false);
+  });
+});
