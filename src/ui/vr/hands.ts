@@ -1,0 +1,125 @@
+// Hand tracking: VR with bare hands instead of controllers (a Quest with the
+// controllers put down). The rest of VR reads controller buttons; this maps a
+// hand onto them, and draws the hand as its joints.
+//
+//   pinch (thumb and index together)  the trigger: teleport (left), the tool or a click (right)
+//   a fist                            the grip: carry furniture, hold a part or the dollhouse
+//   palm up, pinch (left hand)        X: the menu
+//   thumb swipe left/right (right)    a stick flick: snap turn
+//
+// The browser reports the pinch, the palm-up pinch and the thumb swipes on the
+// hand's gamepad (as the Quest browser does); a fist is read from the joints,
+// and so is the pinch when a browser gives a hand no gamepad.
+
+import * as THREE from "three";
+
+/** The hand gamepad as the Quest browser reports it: the pinch on 0, the palm-up pinch on 4, then thumb swipes and a tap. */
+export const HAND_BUTTONS = { pinch: 0, menu: 4, swipeLeft: 5, swipeRight: 6, swipeForward: 7, swipeBack: 8, tap: 9 } as const;
+
+/** Index, middle and ring fingertips this close to the wrist on average (metres) make a fist; it lets go once they open past the second. */
+export const FIST_CLOSE = 0.09;
+export const FIST_OPEN = 0.115;
+/** Thumb and index tips this close (metres) pinch, when the browser reports no pinch of its own; apart past the second, it lets go. */
+export const PINCH_CLOSE = 0.015;
+export const PINCH_OPEN = 0.03;
+
+const FIST_TIPS = ["index-finger-tip", "middle-finger-tip", "ring-finger-tip"] as const;
+
+/** Whether the hand is a fist now, from how far its fingertips are from the wrist (with hysteresis: `was` is the last answer). */
+export function fistNow(was: boolean, tipsToWrist: number[]): boolean {
+  if (!tipsToWrist.length) return false;
+  const mean = tipsToWrist.reduce((a, b) => a + b, 0) / tipsToWrist.length;
+  return mean < (was ? FIST_OPEN : FIST_CLOSE);
+}
+
+/** Whether thumb and index pinch now, from the gap between their tips (with hysteresis). */
+export function pinchNow(was: boolean, gap: number | null): boolean {
+  if (gap === null) return false;
+  return gap < (was ? PINCH_OPEN : PINCH_CLOSE);
+}
+
+/** A hand as the controller it stands in for: buttons pressed and the stick. */
+export interface HandAsController {
+  trigger: boolean;
+  squeeze: boolean;
+  /** X on the left (the menu), A on the right (never: undo is in the menu). */
+  a: boolean;
+  b: boolean;
+  sx: number;
+  sy: number;
+}
+
+/**
+ * A hand's input as controller buttons. `pressed(i)` reads the hand's gamepad
+ * button i; `pinch` is the pinch read from the joints (for a hand with no
+ * gamepad); `fist` from the joints too. The palm-up pinch is the menu, not a
+ * trigger, so the left hand doesn't also start a teleport.
+ */
+export function handAsController(hand: "left" | "right", pressed: (i: number) => boolean, pinch: boolean, fist: boolean): HandAsController {
+  const menu = pressed(HAND_BUTTONS.menu);
+  const swipe = hand === "right" ? (pressed(HAND_BUTTONS.swipeRight) ? 1 : pressed(HAND_BUTTONS.swipeLeft) ? -1 : 0) : 0;
+  return {
+    trigger: (pressed(HAND_BUTTONS.pinch) || pinch) && !menu,
+    // A fist is the grip, but not while pinching: a pinch curls the index towards the palm too.
+    squeeze: fist && !pressed(HAND_BUTTONS.pinch),
+    a: hand === "left" && menu,
+    b: false,
+    sx: swipe,
+    sy: 0,
+  };
+}
+
+type Joints = Record<string, THREE.Object3D & { jointRadius?: number }>;
+
+/** A tracked hand drawn as its joints, small soft balls, and read for a fist and a pinch. */
+export class HandView {
+  readonly mesh: THREE.InstancedMesh;
+  fist = false;
+  pinch = false;
+  private readonly m = new THREE.Matrix4();
+  private readonly p = new THREE.Vector3();
+  private readonly q = new THREE.Quaternion();
+  private readonly s = new THREE.Vector3();
+
+  constructor() {
+    this.mesh = new THREE.InstancedMesh(new THREE.SphereGeometry(1, 10, 8), new THREE.MeshLambertMaterial({ color: 0xe8c4a8 }), 25);
+    this.mesh.frustumCulled = false;
+    this.mesh.visible = false;
+    this.mesh.count = 0;
+  }
+
+  /** Updates the balls from the hand's joints (as three.js keeps them for an XR hand); hides them with no joints. */
+  update(space: THREE.Group | null): void {
+    const joints = (space as (THREE.Group & { joints?: Joints }) | null)?.joints;
+    const names = joints ? Object.keys(joints) : [];
+    let n = 0;
+    for (const name of names) {
+      const j = joints![name];
+      if (!j.visible || n >= 25) continue;
+      j.matrix.decompose(this.p, this.q, this.s);
+      this.s.setScalar(Math.max(0.004, (j.jointRadius ?? 0.008) * 0.9));
+      this.mesh.setMatrixAt(n++, this.m.compose(this.p, this.q, this.s));
+    }
+    this.mesh.count = n;
+    this.mesh.visible = !!space?.visible && n > 0;
+    this.mesh.instanceMatrix.needsUpdate = true;
+    if (!joints || !this.mesh.visible) {
+      this.fist = this.pinch = false;
+      return;
+    }
+    const at = (name: string) => (joints[name]?.visible ? new THREE.Vector3().setFromMatrixPosition(joints[name].matrix) : null);
+    const wrist = at("wrist");
+    const tips = FIST_TIPS.map(at).filter((v): v is THREE.Vector3 => !!v);
+    this.fist = fistNow(this.fist, wrist && tips.length === 3 ? tips.map((t) => t.distanceTo(wrist)) : []);
+    const thumb = at("thumb-tip");
+    const index = at("index-finger-tip");
+    this.pinch = pinchNow(this.pinch, thumb && index ? thumb.distanceTo(index) : null);
+  }
+
+  dispose(): void {
+    this.mesh.removeFromParent();
+    this.mesh.geometry.dispose();
+    (this.mesh.material as THREE.Material).dispose();
+    this.mesh.dispose();
+  }
+}

@@ -1350,3 +1350,55 @@ test("the plan on the left wrist: shown (always, by the setting), the trigger on
   expect((await st()).menu).toBe(true);
   await hook(page, (h) => (h as unknown as { exitVr(): void }).exitVr());
 });
+
+test("bare hands: drawn as their joints; a left pinch teleports, the left palm-up pinch opens the menu (no teleport), a right thumb swipe turns, a fist is the grip, not a pinch", async ({ page }) => {
+  const doc = (await savedDocument(page)) as Record<string, unknown>;
+  doc.vr = { start: { at: [2000, 1000, 100], heading: 90 } };
+  const text = JSON.stringify(doc);
+  await page.evaluate((text) => localStorage.setItem("cocaide.document.v1", JSON.stringify({ text, savedText: text })), text);
+  await page.reload();
+  await waitForRebuild(page);
+  type Hand = { bare: boolean; fist: boolean; joints: number };
+  type St = { menu: boolean; hands: { left: Hand; right: Hand } };
+  const st = () => page.evaluate("window.__cocaideViewport.vrState()") as Promise<St>;
+  await page.getByTestId("view-vr").click();
+  await expect.poll(async () => (await vr(page)).active).toBe(true);
+  await device(page, "d.primaryInputMode = 'hand';");
+  await expect.poll(async () => (await st()).hands.left.bare && (await st()).hands.right.bare).toBe(true);
+  await expect.poll(async () => (await st()).hands.right.joints).toBe(25);
+  // The left pinch, aimed at the floor ahead, teleports there.
+  const at0 = (await vr(page)).standing!;
+  await device(page, "const h = d.hands.left; h.position.set(-0.2, 1.2, -0.3); h.quaternion.set(-0.2588, 0, 0, 0.9659); h.updatePinchValue(1);");
+  await page.waitForTimeout(300);
+  await device(page, "d.hands.left.updatePinchValue(0);");
+  await expect.poll(async () => Math.hypot((await vr(page)).standing!.at[0] - at0.at[0], (await vr(page)).standing!.at[1] - at0.at[1])).toBeGreaterThan(1000);
+  // The palm-up pinch: the menu opens, and you stay where you are; again, it closes.
+  const at1 = (await vr(page)).standing!;
+  const menuGesture = async () => {
+    await device(page, "d.hands.left.updateGestureButton('menu', 1);");
+    await page.waitForTimeout(150);
+    await device(page, "d.hands.left.updateGestureButton('menu', 0);");
+  };
+  await menuGesture();
+  await expect.poll(async () => (await st()).menu).toBe(true);
+  await page.waitForTimeout(200);
+  expect((await vr(page)).standing!.at).toEqual(at1.at);
+  await menuGesture();
+  await expect.poll(async () => (await st()).menu).toBe(false);
+  // A right thumb swipe to the right: a snap turn.
+  const h0 = (await vr(page)).standing!.heading;
+  await device(page, "d.hands.right.updateGestureButton('swipe-right', 1);");
+  await page.waitForTimeout(150);
+  await device(page, "d.hands.right.updateGestureButton('swipe-right', 0);");
+  await expect.poll(async () => Math.abs((((await vr(page)).standing!.heading - h0 + 540) % 360) - 180)).toBeGreaterThan(10);
+  // A fist is the grip; a pinch is not.
+  await device(page, "d.hands.right.poseId = 'fist';");
+  await expect.poll(async () => (await st()).hands.right.fist).toBe(true);
+  await device(page, "d.hands.right.poseId = 'default'; d.hands.right.updatePinchValue(1);");
+  await expect.poll(async () => (await st()).hands.right.fist).toBe(false);
+  await device(page, "d.hands.right.updatePinchValue(0);");
+  // The controllers picked up again: back to buttons, the hands' balls gone.
+  await device(page, "d.primaryInputMode = 'controller';");
+  await expect.poll(async () => (await st()).hands.right.bare || (await st()).hands.right.joints > 0).toBe(false);
+  await hook(page, (h) => (h as unknown as { exitVr(): void }).exitVr());
+});

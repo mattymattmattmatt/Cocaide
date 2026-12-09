@@ -19,6 +19,9 @@
 //               Camera: the right hand holds a camera, its screen showing what
 //               it sees; the trigger takes a photo (kept in the browser's
 //               photos), the stick up and down zooms.
+//   Bare hands (hand tracking, src/ui/vr/hands.ts): a pinch is the trigger, a
+//               fist the grip, the left palm turned up and pinched opens the
+//               menu, a right thumb swipe turns you.
 //   Menu: tools, snapping, the pin's kind, roof, back to the start, the
 //   dollhouse (the model small in front of you, to hold like a part: grip to
 //   pick it up, both grips to turn and size it; point at a floor in it and
@@ -43,6 +46,7 @@ import { canRecord, clock, VOICE_MAX_S, VoiceNote } from "./voiceNote";
 import { shootPano, withPanoXmp } from "./pano";
 import { MAP_SIZE, planRect, WristMap, type PlanRect } from "./wristMap";
 import { setVrPrefs } from "./vrPrefs";
+import { handAsController, HandView } from "./hands";
 import { dropDrawCopy, hideInCopy, makeDrawCopy, type DrawCopy } from "./drawCopy";
 import type { Vec3 } from "../../doc/types";
 import type { RebuildView } from "../../worker/protocol";
@@ -153,6 +157,11 @@ interface Controller {
   hint?: THREE.Sprite;
   /** The hand's own little model (hidden while it holds the camera). */
   knob?: THREE.Mesh;
+  /** The hand as tracked without a controller: its space (joints, three.js keeps them), drawn as balls. */
+  handSpace?: THREE.Group;
+  handView?: HandView;
+  /** Tracked as a bare hand right now (not a controller). */
+  bare?: boolean;
 }
 interface Measure {
   a: Vec3;
@@ -390,7 +399,7 @@ export class XrWalk {
   async enter(): Promise<void> {
     const xr = (navigator as Navigator & { xr?: XRSystem }).xr;
     if (!xr || this.session) return;
-    const session = await xr.requestSession("immersive-vr", { optionalFeatures: ["local-floor", "bounded-floor"] });
+    const session = await xr.requestSession("immersive-vr", { optionalFeatures: ["local-floor", "bounded-floor", "hand-tracking"] });
     const { renderer, scene, model } = this.host;
     renderer.xr.enabled = true;
     renderer.xr.setReferenceSpaceType("local-floor");
@@ -506,6 +515,8 @@ export class XrWalk {
     for (const c of this.controllers) {
       c.grip.removeFromParent();
       c.arc.removeFromParent();
+      c.handSpace?.removeFromParent();
+      c.handView?.dispose();
       if (c.hint) disposeSprite(c.hint);
     }
     this.controllers = [];
@@ -611,8 +622,11 @@ export class XrWalk {
       arc.visible = false;
       const knob = new THREE.Mesh(new THREE.ConeGeometry(0.015, 0.06, 12).rotateX(-Math.PI / 2), new THREE.MeshLambertMaterial({ color: 0x2a2d33 }));
       grip.add(ray, knob);
-      scene.add(grip, arc);
-      const c: Controller = { grip, ray, arc, knob, hand: i === 0 ? "left" : "right" };
+      // The same input as a bare hand: three.js keeps its joints in this space.
+      const handSpace = renderer.xr.getHand(i);
+      const handView = new HandView();
+      scene.add(grip, arc, handSpace, handView.mesh);
+      const c: Controller = { grip, ray, arc, knob, hand: i === 0 ? "left" : "right", handSpace, handView };
       grip.addEventListener("connected", (e) => {
         const h = (e as unknown as { data: XRInputSource }).data.handedness;
         if (h === "left" || h === "right") c.hand = h;
@@ -630,7 +644,15 @@ export class XrWalk {
       disposeSprite(c.hint);
     }
     const tool = this.tool === "pin" ? `Pin: ${PIN_WORDS[this.pinTag]}` : this.tool === "measure" ? `Measure ${this.measureMode}` : this.tool === "camera" ? "Trigger: photo · stick ↕ zoom" : this.tool[0].toUpperCase() + this.tool.slice(1);
-    const words = this.inspecting
+    const words = c.bare
+      ? c.hand === "left"
+        ? this.inspecting
+          ? "Fist holds · palm up, pinch: menu"
+          : "Pinch: teleport · palm up, pinch: menu"
+        : this.menuOpen
+          ? "Point and pinch"
+          : `${tool} · pinch`
+      : this.inspecting
       ? c.hand === "left"
         ? "Grip holds · X menu"
         : this.menuOpen
@@ -649,6 +671,14 @@ export class XrWalk {
 
   private controller(hand: "left" | "right"): Controller | undefined {
     return this.controllers.find((c) => c.hand === hand);
+  }
+
+  /** What the plan and the hand-held menu go on: the left controller, or the wrist of a bare left hand. */
+  private leftMount(): THREE.Object3D | null {
+    const left = this.controller("left");
+    if (!left) return null;
+    const wrist = left.bare ? (left.handSpace as (THREE.Group & { joints?: Record<string, THREE.Object3D> }) | undefined)?.joints?.wrist : undefined;
+    return wrist ?? left.grip;
   }
 
   /** What else rays land on besides the model (whose triangles go through the ray tree): what was moved, the handles, the lawn unless `noGround`. */
@@ -2071,10 +2101,10 @@ export class XrWalk {
     if (this.menuOpen) {
       this.layoutMenu();
       const m = this.menu.mesh;
-      const left = this.controller("left");
-      if (this.host.prefs().menuOnHand && left) {
+      const mount = this.leftMount();
+      if (this.host.prefs().menuOnHand && mount) {
         // Held on the left hand like a tablet: above it, tilted towards you, small enough to hold; it goes where the hand goes.
-        left.grip.add(m);
+        mount.add(m);
         m.position.set(0, 0.13, -0.02);
         m.rotation.set(-0.75, 0, 0);
         m.scale.setScalar(0.62);
@@ -2264,7 +2294,7 @@ export class XrWalk {
   /** What a photo leaves out: hands, rays, the menu, labels, handles; pins and measures unless asked. */
   private photoHides(): THREE.Object3D[] {
     const out: THREE.Object3D[] = [this.target, this.vignette, this.pointer, this.menuDot, this.menu.mesh, this.gizmo, this.map.group];
-    for (const c of this.controllers) out.push(c.grip, c.arc);
+    for (const c of this.controllers) out.push(c.grip, c.arc, ...(c.handView ? [c.handView.mesh] : []));
     if (this.toast) out.push(this.toast);
     if (this.faceHover) out.push(...this.faceHover.objs, this.faceHover.label);
     if (this.measuring) out.push(this.measuring.marker, ...(this.measuring.live ? liveObjs(this.measuring.live) : []));
@@ -2334,9 +2364,11 @@ export class XrWalk {
     const m = this.map;
     const p = this.host.prefs();
     const mode = p.wristMap ?? "auto";
-    const left = this.controller("left");
-    if (left && m.group.parent !== left.grip) left.grip.add(m.group);
-    const can = !!left && !!this.planBox && !this.dollhouse && !this.inspecting && mode !== "off" && !(this.menuOpen && p.menuOnHand);
+    const mount = this.leftMount();
+    if (mount && m.group.parent !== mount) mount.add(m.group);
+    // The menu held on the hand follows it from controller to bare hand and back.
+    if (this.menuOpen && p.menuOnHand && mount && this.menu.mesh.parent && this.menu.mesh.parent !== this.host.scene && this.menu.mesh.parent !== mount) mount.add(this.menu.mesh);
+    const can = !!mount && !!this.planBox && !this.dollhouse && !this.inspecting && mode !== "off" && !(this.menuOpen && p.menuOnHand);
     let show = false;
     if (can && mode === "always") show = true;
     else if (can) {
@@ -2528,14 +2560,34 @@ export class XrWalk {
       if (hover) this.pulse("right", 0.12, 8);
     }
     this.updateMap();
+    const seen = new Set<string>();
     for (const src of sources) {
       const gp = src.gamepad;
       const hand = src.handedness;
-      if (!gp || (hand !== "left" && hand !== "right")) continue;
+      if (hand !== "left" && hand !== "right") continue;
       const c = this.controller(hand);
       if (!c) continue;
-      const btn = (b: number) => !!gp.buttons[b]?.pressed;
-      const [sx, sy] = [gp.axes[2] ?? 0, gp.axes[3] ?? 0];
+      // A bare hand stands in for the controller: a pinch the trigger, a fist the grip, its gestures the buttons.
+      const bare = !!src.hand;
+      if (bare !== !!c.bare) {
+        c.bare = bare;
+        if (hand === "left" && c.knob) c.knob.visible = !bare;
+        this.hintFor(c);
+      }
+      if (bare) seen.add(hand);
+      let btn: (b: number) => boolean;
+      let sx: number;
+      let sy: number;
+      if (bare) {
+        c.handView?.update(c.handSpace ?? null);
+        const h = handAsController(hand, (i) => !!gp?.buttons[i]?.pressed, !gp && !!c.handView?.pinch, !!c.handView?.fist);
+        btn = (b) => (b === BUTTONS.trigger ? h.trigger : b === BUTTONS.squeeze ? h.squeeze : b === BUTTONS.a ? h.a : b === BUTTONS.b ? h.b : false);
+        [sx, sy] = [h.sx, h.sy];
+      } else {
+        if (!gp) continue;
+        btn = (b) => !!gp.buttons[b]?.pressed;
+        [sx, sy] = [gp.axes[2] ?? 0, gp.axes[3] ?? 0];
+      }
       // Grip: hold the part (inspecting), or pick up and put down furniture.
       const g = this.edge(hand, BUTTONS.squeeze, btn(BUTTONS.squeeze));
       if (g === "press") {
@@ -2629,7 +2681,11 @@ export class XrWalk {
       }
       // Buttons: X menu, Y start (left); A undo, B roof (right). Holding a part: Y undo; A true size, B bring it back.
       if (this.edge(hand, BUTTONS.a, btn(BUTTONS.a)) === "press") {
-        if (hand === "left") this.toggleMenu();
+        if (hand === "left") {
+          // A bare hand's palm-up pinch may have begun as a pinch: it opens the menu, it doesn't teleport.
+          if (bare && this.aiming?.hand === "left") this.aiming = null;
+          this.toggleMenu();
+        }
         else this.undoLast();
       }
       if (this.edge(hand, BUTTONS.b, btn(BUTTONS.b)) === "press") {
@@ -2645,6 +2701,8 @@ export class XrWalk {
         else this.setRoof(!this.roofOff);
       }
     }
+    // A hand no longer tracked (lost, or the controller picked up again): its balls go.
+    for (const c of this.controllers) if (!seen.has(c.hand) && c.handView?.mesh.visible) c.handView.update(null);
     if (this.falling && !walking && !this.inspecting && !this.dollhouse) this.followFloor();
     if (this.carry) this.drag();
     if (this.turning) this.dragTurn();
@@ -2678,7 +2736,7 @@ export class XrWalk {
       // The camera aims by itself: no ray, no ball where it lands, and the hand's own model put away for it.
       const holding = this.tool === "camera";
       const tooled = !this.menuOpen && !this.mapAt && this.tool !== "teleport" && !holding;
-      if (r.knob) r.knob.visible = !holding;
+      if (r.knob) r.knob.visible = !holding && !r.bare;
       let len = this.menuOpen ? 2 : 0.6;
       // On the menu: the ray stops at the panel and is drawn over it, a ball where it lands (lit over a button), as
       // menus in VR games do; else drawn among the model as usual.
@@ -2791,6 +2849,10 @@ export class XrWalk {
     return {
       tool: this.tool,
       said: this.said,
+      hands: Object.fromEntries((["left", "right"] as const).map((h) => {
+        const c = this.controller(h);
+        return [h, { bare: !!c?.bare, fist: !!c?.handView?.fist, joints: c?.handView?.mesh.visible ? c.handView.mesh.count : 0 }];
+      })),
       map: { shown: this.map.group.visible, onIt: !!this.mapAt, rect: this.planBox, menuOnHand: !!this.menu.mesh.parent && this.menu.mesh.parent !== this.host.scene },
       finishes: [...this.finished.entries()].map(([key, f]) => ({ key, color: f.look.color, fresh: f.fresh, skin: !!f.skin?.parent })),
       snap: this.snap,
