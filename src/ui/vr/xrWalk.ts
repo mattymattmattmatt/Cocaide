@@ -34,7 +34,7 @@
 // and comes back as it was when you leave.
 
 import * as THREE from "three";
-import { niceName, PIN_COLORS, PIN_TAGS, PIN_WORDS, type PinTag, type VrMove, type VrPin, type VrSite, type VrStart, type VrSun } from "../../doc/vr";
+import { niceName, PIN_COLORS, PIN_TAGS, PIN_WORDS, type PinTag, type VrMove, type VrMeasure, type VrNotes, type VrPin, type VrSite, type VrStart, type VrSun } from "../../doc/vr";
 import { sunTimeText } from "../../geom/sun";
 import { btn, cameraPage, keysPage, showPage, sunButtonLabel, sunPage, typeKey, type MenuPage, type Typing } from "./vrMenus";
 import { VrSunLight } from "./sunLight";
@@ -70,11 +70,11 @@ export interface XrHost {
   /** Hides these faces of the model's mesh (and their edges); null shows everything again. */
   hideFaces(faces: number[] | null): void;
   /** The document's pins and moves so far. */
-  notes(): { pins: VrPin[]; moves: VrMove[] };
+  notes(): VrNotes;
   /** Told when VR starts and ends. */
   onChange(inVr: boolean): void;
   /** What was added in VR (pins, and moves on top of the document's), when you leave. */
-  onDone(pins: VrPin[], moves: VrMove[]): void;
+  onDone(notes: Partial<VrNotes>): void;
   /** A part (the Model tab): it can be held and inspected. */
   canInspect?(): boolean;
   /** Start by holding it (a part with no start point to stand at); else walk through it. */
@@ -270,6 +270,8 @@ export class XrWalk {
   private pinObjs = new Map<string, THREE.Object3D[]>();
   private measures: Measure[] = [];
   /** A measure started: its first point, and the line to where you point now (made once, moved each frame). */
+  /** What is drawn of the measures kept in the document from earlier visits. */
+  private keptMeasures: THREE.Object3D[] = [];
   private measuring: { a: Vec3; marker: THREE.Object3D; live: LiveDim | null; pressedAt: number } | null = null;
   private undo: Undo[] = [];
   private pinCursor = -1;
@@ -386,6 +388,8 @@ export class XrWalk {
     this.items = itemsOf(this.host.view());
     const notes = this.host.notes();
     for (const p of notes.pins) this.drawPin(p);
+    // Measures kept from earlier visits: drawn as they were (taken away at the desk, not here).
+    for (const m of notes.measures) this.keptMeasures.push(...this.dimension(m.a, m.b, m.text ? { value: m.text, caption: "" } : undefined));
     for (const m of notes.moves) {
       const it = itemOfMove(this.items, m);
       if (it) this.place(it, m.move, m.turn ?? 0, { move: m.move, turn: m.turn ?? 0 }, m.centre);
@@ -436,6 +440,8 @@ export class XrWalk {
       this.typing = null;
     }
     const pins = this.pins;
+    // The measures taken (points and faces), kept for the desk.
+    const measures: VrMeasure[] = this.measures.map((m) => ({ id: newId("measure"), a: m.a.map((v) => Math.round(v)) as Vec3, b: m.b.map((v) => Math.round(v)) as Vec3, ...(m.text ? { text: m.text } : {}), made: stamp() }));
     for (const c of this.controllers) {
       c.grip.removeFromParent();
       c.arc.removeFromParent();
@@ -475,7 +481,7 @@ export class XrWalk {
     scene.background = this.background;
     this.session = null;
     this.host.onChange(false);
-    if (pins.length || moves.length) this.host.onDone(pins, moves);
+    if (pins.length || moves.length || measures.length) this.host.onDone({ pins, moves, measures });
     this.host.render();
   }
 
@@ -491,6 +497,8 @@ export class XrWalk {
     this.pinObjs.clear();
     for (const m of this.measures) discard(m.objs);
     this.measures = [];
+    discard(this.keptMeasures);
+    this.keptMeasures = [];
     if (this.measuring) this.dropMeasuring();
     this.measuring = null;
     this.faceFirst = null;
@@ -1299,7 +1307,8 @@ export class XrWalk {
   }
 
   private drawPin(p: VrPin): void {
-    const color = PIN_COLORS[p.tag];
+    // A pin dealt with at the desk: grey, its label ticked.
+    const color = p.done ? 0x8b95a3 : PIN_COLORS[p.tag];
     // One group at the point, so a held part's pins can be sized as one (see sized).
     const g = new THREE.Group();
     g.position.set(...p.at);
@@ -1308,7 +1317,7 @@ export class XrWalk {
     const head = new THREE.Mesh(new THREE.SphereGeometry(55, 16, 12), new THREE.MeshLambertMaterial({ color, emissive: color, emissiveIntensity: 0.35 }));
     head.position.set(0, 0, 470);
     // The label sits on the head and grows upward with what it says (wrapped and sized to it).
-    const label = pinSprite(PIN_WORDS[p.tag], p.text ?? "", `#${color.toString(16).padStart(6, "0")}ee`, 1.1);
+    const label = pinSprite(`${p.done ? "✓ " : ""}${PIN_WORDS[p.tag]}`, p.text ?? "", `#${color.toString(16).padStart(6, "0")}${p.done ? "99" : "ee"}`, 1.1);
     label.center.set(0.5, 0);
     label.position.set(0, 0, 540);
     g.add(stick, head, label);
@@ -1386,7 +1395,10 @@ export class XrWalk {
 
   /** Teleport to the next pin (dropped now or before): on the floor a metre or so from it, on its open side, facing it. */
   private nextPin(): void {
-    const all = [...this.host.notes().pins, ...this.pins];
+    // The pins still open (those ticked off at the desk skipped), or all of them when every one is done.
+    const every = [...this.host.notes().pins, ...this.pins];
+    const open = every.filter((x) => !x.done);
+    const all = open.length ? open : every;
     if (!all.length) return void this.say("No pins yet");
     this.pinCursor = (this.pinCursor + 1) % all.length;
     const p = all[this.pinCursor];
@@ -1758,14 +1770,14 @@ export class XrWalk {
       b("showhide", this.hiddenGroups.size ? `Show / hide (${this.hiddenGroups.size} hidden)` : "Show / hide", 0.035, row(0.53), 0.3, this.hiddenGroups.size > 0),
       b("start", "Back to the start", 0.35, row(0.53), 0.3),
       this.host.canInspect?.() ? b("inspect", "Hold it", 0.665, row(0.53), 0.3) : b("dollhouse", this.dollhouse ? "Full size" : "Dollhouse", 0.665, row(0.53), 0.3, !!this.dollhouse),
-      b("nextPin", `Next pin (${n.pins.length + this.pins.length})`, 0.035, row(0.66), 0.22),
+      b("nextPin", `Next pin (${n.pins.filter((x) => !x.done).length + this.pins.length})`, 0.035, row(0.66), 0.22),
       b("undo", "Undo", 0.27, row(0.66), 0.22),
       b("sun", sunButtonLabel(this.light.when), 0.505, row(0.66), 0.22, this.light.playing !== 0),
       b("exit", "Leave VR", 0.74, row(0.66), 0.225, false),
     ];
     const moved = [...this.placed.values()].filter((p) => Math.hypot(...p.move) > 0.5 || p.turn).length;
     this.menu.lines = [
-      `${this.pins.length} pin${this.pins.length === 1 ? "" : "s"} · ${moved} moved · kept as proposals when you leave`,
+      `${this.pins.length} pin${this.pins.length === 1 ? "" : "s"} · ${moved} moved · ${this.measures.length} measured · kept for the desk when you leave`,
       this.dollhouse ? "Dollhouse: grip holds it · both grips turn and size it · trigger on a floor: stand there" : "Trigger: the tool · Grip: carry · A undo · B cut above · Y start",
     ];
     this.menu.draw();
@@ -1898,6 +1910,7 @@ export class XrWalk {
     if (!this.cam.notes) {
       for (const objs of this.pinObjs.values()) out.push(...objs);
       for (const m of this.measures) out.push(...m.objs);
+      out.push(...this.keptMeasures);
     }
     return out;
   }

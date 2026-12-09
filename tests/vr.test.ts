@@ -52,7 +52,7 @@ describe("notes from VR: pins and moved furniture", () => {
   it("are checked, added (a body moved twice sums its moves), and read back", () => {
     const pin = { id: "p1", at: [1000, 2000, 0] as [number, number, number], tag: "tight" as const, text: "door hits the robe" };
     const mv = { id: "m1", body: "sofa", move: [500, 0, 0] as [number, number, number], centre: [3000, 6000, 400] as [number, number, number] };
-    const vr = withNotes(withNotes(undefined, [pin], [mv]), [], [{ ...mv, id: "m2", move: [0, 250, 0], turn: 90 }]);
+    const vr = withNotes(withNotes(undefined, { pins: [pin], moves: [mv] }), { moves: [{ ...mv, id: "m2", move: [0, 250, 0], turn: 90 }] });
     expect(vr.moves).toEqual([{ ...mv, move: [500, 250, 0], turn: 90 }]);
     expect(vrProblems(vr)).toEqual([]);
     expect(vrNotesOf({ ...base, vr }).pins).toEqual([pin]);
@@ -123,5 +123,19 @@ describe("what counts as furniture", () => {
     expect(isFurniture("house", "bedside_l")).toBe(true);
     expect(isFurniture("house", "table_dining_57")).toBe(true);
     expect(isFurniture("furniture-1", "anything")).toBe(true);
+  });
+});
+
+import { replaceNotes } from "../src/doc/vr";
+
+describe("VR notes kept for the desk: measures, pins ticked off", () => {
+  it("measures and a done pin are checked, added and replaced; nothing left drops the VR settings", () => {
+    const m = { id: "m1", a: [0, 0, 100] as [number, number, number], b: [1200, 0, 100] as [number, number, number], text: "Gap 1,200 mm" };
+    const vr = withNotes({ start: { at: [0, 0, 0], heading: 0 } }, { measures: [m], pins: [{ id: "p", at: [1, 2, 3], tag: "note", done: true }] });
+    expect(vrProblems(vr)).toEqual([]);
+    expect(vrNotesOf({ ...base, vr }).measures).toEqual([m]);
+    expect(vrProblems({ measures: [{ id: "x", a: [0, 0], b: [0, 0, 0] }], pins: [{ id: "p", at: [0, 0, 0], tag: "note", done: "yes" }] }).map(([p]) => p)).toEqual(["vr.pins[0].done", "vr.measures[0].a"]);
+    expect(replaceNotes(vr, { measures: [] })).toEqual({ start: { at: [0, 0, 0], heading: 0 }, pins: vr.pins });
+    expect(replaceNotes({ measures: [m] }, { measures: [] })).toBeNull();
   });
 });

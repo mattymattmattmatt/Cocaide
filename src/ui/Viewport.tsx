@@ -2702,9 +2702,9 @@ export function Viewport({
       view: () => shownView,
       mesh: () => mesh,
       hideFaces,
-      notes: () => ({ pins: vrLive.current?.pins ?? [], moves: vrLive.current?.moves ?? [] }),
+      notes: () => ({ pins: vrLive.current?.pins ?? [], moves: vrLive.current?.moves ?? [], measures: vrLive.current?.measures ?? [] }),
       onChange: (on) => vrLive.current?.onVr?.(on),
-      onDone: (pins, moves) => vrLive.current?.onNotes?.(pins, moves),
+      onDone: (notes) => vrLive.current?.onNotes?.(notes),
       canInspect: () => !!vrLive.current?.inspect,
       startInspecting: () => !!vrLive.current?.inspect && !vrLive.current?.start,
       sun: () => ({ site: vrLive.current?.site ?? null, sun: vrLive.current?.sun ?? null }),
@@ -2722,7 +2722,7 @@ export function Viewport({
         if ((o as THREE.Sprite).isSprite) disposeSprite(o as THREE.Sprite);
       }
       const v = vrLive.current;
-      if (!v || (!v.pins?.length && !v.moves?.length) || v.notesHidden) return;
+      if (!v || (!v.pins?.length && !v.moves?.length && !v.measures?.length) || v.notesHidden) return;
       const items = itemsOf(shownView);
       for (const m of v.moves ?? []) {
         const it = itemOfMove(items, m);
@@ -2749,15 +2749,39 @@ export function Viewport({
         vrNotes.add(ghost, link, label);
       }
       for (const p of v.pins ?? []) {
-        const col = PIN_COLORS[p.tag];
-        const head = new THREE.Mesh(new THREE.SphereGeometry(60, 16, 12), new THREE.MeshLambertMaterial({ color: col, emissive: col, emissiveIntensity: 0.3 }));
+        // A pin dealt with: grey and see-through, its writing ticked.
+        const col = p.done ? 0x8b95a3 : PIN_COLORS[p.tag];
+        const head = new THREE.Mesh(new THREE.SphereGeometry(60, 16, 12), new THREE.MeshLambertMaterial({ color: col, emissive: col, emissiveIntensity: 0.3, transparent: !!p.done, opacity: p.done ? 0.5 : 1 }));
         head.position.set(p.at[0], p.at[1], p.at[2] + 400);
+        head.userData.vrPin = p.id;
         const stick = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(...p.at), head.position.clone()]), new THREE.LineBasicMaterial({ color: col }));
-        const label = textSprite(p.text ? `${PIN_WORDS[p.tag]}: ${p.text}` : PIN_WORDS[p.tag], 1, { bg: `#${col.toString(16).padStart(6, "0")}ee`, size: 40 });
+        const words = p.text ? `${PIN_WORDS[p.tag]}: ${p.text}` : PIN_WORDS[p.tag];
+        const label = textSprite(p.done ? `✓ ${words}` : words, 1, { bg: p.done ? "rgba(139,149,163,0.75)" : `#${col.toString(16).padStart(6, "0")}ee`, size: 40 });
         label.userData.px = 190;
         head.userData.px = 12;
         label.position.set(p.at[0], p.at[1], p.at[2] + 600);
         vrNotes.add(head, stick, label);
+      }
+      // Measures kept from VR: the line, its ends, and what it said.
+      for (const m of v.measures ?? []) {
+        const a = new THREE.Vector3(...m.a);
+        const b = new THREE.Vector3(...m.b);
+        const amber = 0xd99a00;
+        const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints([a, b]), new THREE.LineBasicMaterial({ color: amber, depthTest: false }));
+        line.renderOrder = 6;
+        const words = m.text ?? `${Math.round(a.distanceTo(b)).toLocaleString("en-AU")} mm`;
+        const label = textSprite(words, 1, { bg: "rgba(20,22,26,0.88)", fg: "#ffc53d", size: 40 });
+        label.userData.px = 150;
+        label.position.copy(a).add(b).multiplyScalar(0.5);
+        label.position.z += 120;
+        vrNotes.add(line, label);
+        for (const p of a.distanceTo(b) < 1 ? [a] : [a, b]) {
+          const dot = new THREE.Mesh(new THREE.SphereGeometry(60, 12, 8), new THREE.MeshBasicMaterial({ color: amber, depthTest: false }));
+          dot.position.copy(p);
+          dot.userData.px = 5;
+          dot.renderOrder = 7;
+          vrNotes.add(dot);
+        }
       }
     };
     // The start marker: a figure where you will stand, facing the way you will look (model mm, Z up).
@@ -2784,6 +2808,8 @@ export function Viewport({
         marker.rotation.set(0, 0, (heading * Math.PI) / 180);
       }
     };
+    /** The review panel's last "look at this" seen (see syncVr). */
+    let focusSeen = 0;
     /** Placing the start: the point on the floor first, then the way to face. */
     let placing: { stage: "point" | "heading"; at: Vec3 | null; heading: number } | null = null;
     const syncVr = () => {
@@ -2799,6 +2825,11 @@ export function Viewport({
       }
       if (!placing) showMarker(v?.start && v.showStart ? v.start.at : null, v?.start?.heading ?? 90);
       drawNotes();
+      // A note picked in the review panel: the view glides to look at it.
+      if (v?.focus && v.focus.token !== focusSeen) {
+        focusSeen = v.focus.token;
+        fit(undefined, { center: new THREE.Vector3(...v.focus.at), radius: v.focus.radius });
+      }
       render();
     };
     vrApi.current = {

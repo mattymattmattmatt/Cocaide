@@ -43,7 +43,7 @@ import { AskPopover } from "./ask/AskPopover";
 import { AskSettingsDialog, type SettingsTab } from "./ask/AskSettingsDialog";
 import { useVrPrefs } from "./vr/vrPrefs";
 import type { VrViewProps } from "./vr/types";
-import { acceptMove, acceptMoves, vrNotesOf, vrStartOf, vrSunOf, withNotes, type VrMove, type VrPin, type VrSettings } from "../doc/vr";
+import { acceptMove, acceptMoves, replaceNotes, vrNotesOf, vrStartOf, vrSunOf, withNotes, type VrNotes, type VrSettings } from "../doc/vr";
 import { VrReview } from "./vr/VrReview";
 import { PhotoGallery } from "./photos/PhotoGallery";
 import { usePhotos } from "./photos/usePhotos";
@@ -942,12 +942,13 @@ export function App() {
   const walkPhotos = usePhotos();
   const [photosOpen, setPhotosOpen] = useState(false);
   const vrSettings = () => ((doc as Record<string, unknown> | null)?.vr ?? undefined) as VrSettings | undefined;
-  const setVrNotes = (pins: VrPin[], moves: VrMove[]) => {
-    const { pins: _p, moves: _m, ...rest } = vrSettings() ?? {};
-    const vr: VrSettings = { ...rest, ...(pins.length ? { pins } : {}), ...(moves.length ? { moves } : {}) };
-    const problem = d.dispatch({ type: "setVr", vr: Object.keys(vr).length ? vr : null });
+  /** Some of the VR notes put in place of what the file had (the review panel's changes). */
+  const setVrNotes = (notes: Partial<VrNotes>) => {
+    const problem = d.dispatch({ type: "setVr", vr: replaceNotes(vrSettings(), notes) });
     if (problem) setNotice({ kind: "error", text: problem });
   };
+  /** The view gliding to a note picked in the review panel (the token makes the same one go again). */
+  const [vrFocus, setVrFocus] = useState<{ at: [number, number, number]; radius: number; token: number } | null>(null);
   const vrReviewOf = (startOpen?: boolean) => (
     <VrReview
       startOpen={startOpen}
@@ -970,10 +971,18 @@ export function App() {
         const note = r.notes.length ? ` Note: ${r.notes.join("; ")}.` : "";
         setNotice({ kind: bad || note ? "error" : "info", text: `Accepted ${vrNotes.moves.length - r.errors.length} move${vrNotes.moves.length - r.errors.length === 1 ? "" : "s"}: Move features now move them in the model (one undo takes them all back).${bad}${note}` });
       }}
-      onReject={(id) => setVrNotes(vrNotes.pins, vrNotes.moves.filter((m) => m.id !== id))}
-      onRejectAll={() => setVrNotes(vrNotes.pins, [])}
-      onPinText={(id, text) => setVrNotes(vrNotes.pins.map((p) => (p.id === id ? { ...p, ...(text ? { text } : {}), ...(text ? {} : { text: undefined }) } : p)).map((p) => (p.text === undefined ? (({ text: _t, ...rest }) => rest)(p) : p)), vrNotes.moves)}
-      onPinDelete={(id) => setVrNotes(vrNotes.pins.filter((p) => p.id !== id), vrNotes.moves)}
+      onReject={(id) => setVrNotes({ moves: vrNotes.moves.filter((m) => m.id !== id) })}
+      onRejectAll={() => setVrNotes({ moves: [] })}
+      onPinText={(id, text) => setVrNotes({ pins: vrNotes.pins.map((p) => (p.id !== id ? p : text ? { ...p, text } : (({ text: _t, ...rest }) => rest)(p))) })}
+      onPinDone={(id, done) => setVrNotes({ pins: vrNotes.pins.map((p) => (p.id !== id ? p : done ? { ...p, done } : (({ done: _d, ...rest }) => rest)(p))) })}
+      onPinDelete={(id) => setVrNotes({ pins: vrNotes.pins.filter((p) => p.id !== id) })}
+      measures={vrNotes.measures}
+      onMeasureDelete={(id) => setVrNotes({ measures: vrNotes.measures.filter((m) => m.id !== id) })}
+      onMeasuresClear={() => setVrNotes({ measures: [] })}
+      onFocus={(at, radius) => {
+        setVrNotesHidden(false);
+        setVrFocus((f) => ({ at, radius, token: (f?.token ?? 0) + 1 }));
+      }}
     />
   );
   const vrReview = vrReviewOf();
@@ -987,12 +996,16 @@ export function App() {
     placing: vrPlacing && placingHere,
     pins: vrNotes.pins,
     moves: vrNotes.moves,
+    measures: vrNotes.measures,
     notesHidden: vrNotesHidden,
+    focus: vrFocus,
     photoCount: walkPhotos.length,
     onPhotos: () => setPhotosOpen(true),
-    onNotes: (pins, moves) => {
-      const problem = d.dispatch({ type: "setVr", vr: withNotes(vrSettings(), pins, moves) });
-      setNotice(problem ? { kind: "error", text: problem } : { kind: "info", text: `From VR: ${pins.length} pin${pins.length === 1 ? "" : "s"} and ${moves.length} move${moves.length === 1 ? "" : "s"}, saved as proposals (VR notes, at the top of the view). Save the file to keep them.` });
+    onNotes: (notes) => {
+      const problem = d.dispatch({ type: "setVr", vr: withNotes(vrSettings(), notes) });
+      const count = (n: number, one: string) => (n ? `${n} ${one}${n === 1 ? "" : "s"}` : "");
+      const what = [count(notes.pins?.length ?? 0, "pin"), count(notes.moves?.length ?? 0, "move"), count(notes.measures?.length ?? 0, "measure")].filter(Boolean).join(", ");
+      setNotice(problem ? { kind: "error", text: problem } : { kind: "info", text: `From VR: ${what}, kept as notes (VR notes, at the top of the view). Save the file to keep them.` });
     },
     onPlaced: (start) => {
       setVrPlacing(false);

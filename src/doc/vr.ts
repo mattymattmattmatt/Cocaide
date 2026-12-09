@@ -27,6 +27,27 @@ export interface VrPin {
   text?: string;
   /** When it was dropped (ISO date). */
   made?: string;
+  /** Dealt with (ticked off at the desk): kept, but drawn faded and listed last. */
+  done?: boolean;
+}
+
+/**
+ * A measure taken in VR, kept for the desk: from one point to another (model mm), and what it said when it was more
+ * than a length (a Faces measure: "Hole Ø12", "Gap 245 mm"; a face on its own has a and b the same).
+ */
+export interface VrMeasure {
+  id: string;
+  a: Vec3;
+  b: Vec3;
+  text?: string;
+  made?: string;
+}
+
+/** What VR leaves in the document for the desk: pins, moved furniture, measures. */
+export interface VrNotes {
+  pins: VrPin[];
+  moves: VrMove[];
+  measures: VrMeasure[];
 }
 
 /** A body moved in VR: which one (in an assembly, the component it is in and its own name on its part), how far, how much turned about its middle. */
@@ -69,6 +90,7 @@ export interface VrSettings {
   sun?: VrSun;
   pins?: VrPin[];
   moves?: VrMove[];
+  measures?: VrMeasure[];
 }
 
 const num = (v: unknown) => typeof v === "number" && Number.isFinite(v);
@@ -78,8 +100,9 @@ const obj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "o
 /** What is wrong with a document's `vr`, as [path, message] pairs (none when it is right). */
 export function vrProblems(raw: unknown): [string, string][] {
   const out: [string, string][] = [];
-  if (!obj(raw)) return [["vr", "must be an object: { start?, site?, sun?, pins?, moves? }"]];
-  for (const k of Object.keys(raw)) if (!["start", "site", "sun", "pins", "moves"].includes(k)) out.push(["vr", `unknown field "${k}" (allowed: start, site, sun, pins, moves)`]);
+  const fields = ["start", "site", "sun", "pins", "moves", "measures"];
+  if (!obj(raw)) return [["vr", `must be an object: { ${fields.map((f) => `${f}?`).join(", ")} }`]];
+  for (const k of Object.keys(raw)) if (!fields.includes(k)) out.push(["vr", `unknown field "${k}" (allowed: ${fields.join(", ")})`]);
   const keys = (o: Record<string, unknown>, path: string, allowed: string[]) => {
     for (const k of Object.keys(o)) if (!allowed.includes(k)) out.push([path, `unknown field "${k}" (allowed: ${allowed.join(", ")})`]);
   };
@@ -116,7 +139,7 @@ export function vrProblems(raw: unknown): [string, string][] {
     }
   }
   const ids = new Set<string>();
-  const list = (key: "pins" | "moves", check: (o: Record<string, unknown>, path: string) => void) => {
+  const list = (key: "pins" | "moves" | "measures", check: (o: Record<string, unknown>, path: string) => void) => {
     const v = raw[key];
     if (v === undefined) return;
     if (!Array.isArray(v)) return void out.push([`vr.${key}`, "must be a list"]);
@@ -131,7 +154,8 @@ export function vrProblems(raw: unknown): [string, string][] {
     });
   };
   list("pins", (o, path) => {
-    keys(o, path, ["id", "at", "tag", "text", "made"]);
+    keys(o, path, ["id", "at", "tag", "text", "made", "done"]);
+    if (o.done !== undefined && typeof o.done !== "boolean") out.push([`${path}.done`, "must be true or false"]);
     if (!vec(o.at)) out.push([`${path}.at`, "must be a point [x, y, z] (mm)"]);
     if (!PIN_TAGS.includes(o.tag as PinTag)) out.push([`${path}.tag`, `must be ${PIN_TAGS.map((t) => `"${t}"`).join(", ")}`]);
     if (o.text !== undefined && (typeof o.text !== "string" || o.text.length > 500)) out.push([`${path}.text`, "must be text, at most 500 characters"]);
@@ -143,6 +167,12 @@ export function vrProblems(raw: unknown): [string, string][] {
     if (!vec(o.move)) out.push([`${path}.move`, "must be how far it moved [x, y, z] (mm)"]);
     if (!vec(o.centre)) out.push([`${path}.centre`, "must be its middle before the move [x, y, z] (mm)"]);
     if (o.turn !== undefined && !num(o.turn)) out.push([`${path}.turn`, "must be degrees"]);
+  });
+  list("measures", (o, path) => {
+    keys(o, path, ["id", "a", "b", "text", "made"]);
+    if (!vec(o.a)) out.push([`${path}.a`, "must be a point [x, y, z] (mm): where the measure starts"]);
+    if (!vec(o.b)) out.push([`${path}.b`, "must be a point [x, y, z] (mm): where it ends"]);
+    if (o.text !== undefined && (typeof o.text !== "string" || o.text.length > 200)) out.push([`${path}.text`, "must be text, at most 200 characters"]);
   });
   return out;
 }
@@ -162,16 +192,22 @@ export function vrSunOf(doc: unknown): { site: VrSite | null; sun: VrSun | null 
 export function vrStartOf(doc: unknown): VrStart | null {
   return vrOf(doc)?.start ?? null;
 }
-/** The document's VR pins and moves (none when it has none, or they are not valid). */
-export function vrNotesOf(doc: unknown): { pins: VrPin[]; moves: VrMove[] } {
+/** The document's VR notes (none when it has none, or they are not valid). */
+export function vrNotesOf(doc: unknown): VrNotes {
   const vr = vrOf(doc);
-  return { pins: vr?.pins ?? [], moves: vr?.moves ?? [] };
+  return { pins: vr?.pins ?? [], moves: vr?.moves ?? [], measures: vr?.measures ?? [] };
 }
 
-/** The `vr` settings with pins and moves added (a move of a body already moved replaces that one, its moves summed). */
-export function withNotes(vr: VrSettings | undefined, pins: VrPin[], moves: VrMove[]): VrSettings {
+/**
+ * The `vr` settings with notes added: pins and measures after those there; a move of a body already moved replaces
+ * that one, its moves summed.
+ */
+export function withNotes(vr: VrSettings | undefined, add: Partial<VrNotes>): VrSettings {
   const next: VrSettings = { ...(vr ?? {}) };
+  const pins = add.pins ?? [];
+  const moves = add.moves ?? [];
   if (pins.length) next.pins = [...(vr?.pins ?? []), ...pins];
+  if (add.measures?.length) next.measures = [...(vr?.measures ?? []), ...add.measures];
   if (moves.length) {
     const all = [...(vr?.moves ?? [])];
     for (const m of moves) {
@@ -282,4 +318,16 @@ export function acceptMoves(doc: Doc, ids: string[]): { doc: Doc; notes: string[
     }
   }
   return { doc: cur, notes, errors };
+}
+
+/** The `vr` settings with these notes in place of what it had (empty lists dropped); null when nothing is left. */
+export function replaceNotes(vr: VrSettings | undefined, notes: Partial<VrNotes>): VrSettings | null {
+  const next: VrSettings = { ...(vr ?? {}) };
+  for (const k of ["pins", "moves", "measures"] as const) {
+    if (!(k in notes)) continue;
+    const list = notes[k] ?? [];
+    if (list.length) (next as Record<string, unknown>)[k] = list;
+    else delete next[k];
+  }
+  return Object.keys(next).length ? next : null;
 }

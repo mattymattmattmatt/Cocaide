@@ -1,4 +1,5 @@
-import type { VrMove, VrPin, VrSite, VrStart, VrSun } from "../../doc/vr";
+import type { Vec3 } from "../../doc/types";
+import type { VrMeasure, VrMove, VrNotes, VrPin, VrSite, VrStart, VrSun } from "../../doc/vr";
 
 /** What a view needs for the VR walkthrough: its start point, and placing it (Settings > VR > Set the start point). */
 export interface VrViewProps {
@@ -14,10 +15,14 @@ export interface VrViewProps {
   /** The document's pins and moved furniture from VR: drawn on the desktop (onion skin) and in VR. */
   pins?: VrPin[];
   moves?: VrMove[];
+  /** Measures kept from VR: drawn as dimension lines with their writing. */
+  measures?: VrMeasure[];
   /** Don't draw them on the desktop (the review panel's eye). */
   notesHidden?: boolean;
   /** What was added in a visit to VR, when you leave it. */
-  onNotes?(pins: VrPin[], moves: VrMove[]): void;
+  onNotes?(notes: Partial<VrNotes>): void;
+  /** Glide the view to look at a point (mm) from a little way off: a note picked in the review panel (bumped to go again). */
+  focus?: { at: Vec3; radius: number; token: number } | null;
   /** Where the design stands (for the sun) and the date and time VR starts at. */
   site?: VrSite | null;
   sun?: VrSun | null;

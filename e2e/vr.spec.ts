@@ -979,7 +979,7 @@ test("the camera in VR: held in the right hand, its lens level or upright, zoome
   expect(problems).toEqual([]);
 });
 
-test("next pin stands you on the floor in front of it, facing it (a pin on a wall or a deck); a measure being drawn makes nothing new each frame; Accept all at the desk takes every move", async ({ page }) => {
+test("next pin stands you on the floor in front of it, facing it (a pin on a wall or a deck); a measure being drawn makes nothing new each frame and is kept for the desk; at the desk a pin ticked off, a note looked at, Accept all takes every move", async ({ page }) => {
   const doc = (await savedDocument(page)) as Record<string, unknown>;
   // A note on the wall's south face at eye height, and one on the deck (its top at 600).
   doc.vr = {
@@ -1036,8 +1036,32 @@ test("next pin stands you on the floor in front of it, facing it (a pin on a wal
   const after = (await st()).gpu;
   expect(after.textures).toBeLessThanOrEqual(before.textures);
   expect(after.geometries).toBeLessThanOrEqual(before.geometries);
+  // The measure finished on the floor further along: kept in the file when you leave.
+  await device(page, "d.controllers.right.quaternion.set(-0.3827, 0, 0, 0.9239);");
+  await page.waitForTimeout(100);
+  await device(page, "d.controllers.right.updateButtonValue('trigger', 1);");
+  await page.waitForTimeout(150);
+  await device(page, "d.controllers.right.updateButtonValue('trigger', 0);");
+  await page.waitForTimeout(150);
   await hook(page, (h) => (h as unknown as { exitVr(): void }).exitVr());
   await expect.poll(async () => (await vr(page)).active).toBe(false);
+  type Kept = { vr: { pins: { id: string; done?: boolean }[]; measures?: { id: string; a: number[]; b: number[] }[] } };
+  await expect.poll(async () => ((await savedDocument(page)) as Kept).vr.measures?.length).toBe(1);
+  await expect(page.getByTestId("vr-review-chip")).toContainText("2 pins, 1 measure");
+  await page.getByTestId("vr-review-chip").click();
+  // A pin ticked off: saved as done, listed last, counted as dealt with.
+  await page.getByTestId("vr-pin-done-p1").check();
+  await expect.poll(async () => ((await savedDocument(page)) as Kept).vr.pins.find((p) => p.id === "p1")?.done).toBe(true);
+  await expect(page.getByTestId("vr-review-chip")).toContainText("1 of 2 pins open");
+  await expect(page.locator(".vr-review-pin").last()).toHaveAttribute("data-testid", "vr-pin-p1");
+  // The magnifier on the deck's pin: the view glides to look at it.
+  const cam = () => page.evaluate("window.__cocaideViewport.camera()") as Promise<{ target: number[] }>;
+  await page.getByTestId("vr-look-p2").click();
+  await expect.poll(async () => Math.hypot((await cam()).target[0] - 7500, (await cam()).target[1] - 8000), { timeout: 5000 }).toBeLessThan(50);
+  // The measure taken away.
+  const mid = ((await savedDocument(page)) as Kept).vr.measures![0].id;
+  await page.getByTestId(`vr-measure-delete-${mid}`).click();
+  await expect.poll(async () => ((await savedDocument(page)) as Kept).vr.measures).toBeUndefined();
 
   // At the desk: two moves proposed; Accept all makes both Move features in one go, the proposals gone.
   const now = (await savedDocument(page)) as Record<string, unknown>;
