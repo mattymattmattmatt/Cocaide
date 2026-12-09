@@ -10,7 +10,7 @@ import { logText, readLog } from "./log";
 import { loadSpin, saveSpin } from "../sketcher/modify";
 import { MAX_ROTATE_SPEED, MIN_ROTATE_SPEED, resetViewPrefs, setViewPrefs, useViewPrefs } from "../viewport/viewPrefs";
 import { HAS_PROXY, type AskSettings, type Provider } from "./settings";
-import { setVrPrefs, useVrPrefs, vrSupported } from "../vr/vrPrefs";
+import { setVrPrefs, useVrPrefs, vrSupported, type VrQuality } from "../vr/vrPrefs";
 import type { VrSite, VrStart, VrSun } from "../../doc/vr";
 import { OllamaSettingsPanel } from "./OllamaSettings";
 import { ClaudeCodeSettingsPanel } from "./ClaudeCodeSettings";
@@ -276,6 +276,14 @@ function VrTab({ vr }: { vr?: Props["vr"] }) {
           <option value={2100}>2100 mm</option>
           <option value={2300}>2300 mm</option>
           <option value={2600}>2600 mm</option>
+        </select>
+      </label>
+      <label className="field">
+        <span className="field-label">Picture</span>
+        <select value={p.quality} onChange={(e) => setVrPrefs({ ...p, quality: e.target.value as VrQuality })} data-testid="vr-quality">
+          <option value="smooth">Smoother (fewer pixels: big models)</option>
+          <option value="standard">Standard</option>
+          <option value="sharp">Sharper (crisper writing, harder work)</option>
         </select>
       </label>
     </>

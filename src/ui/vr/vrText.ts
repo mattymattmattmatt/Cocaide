@@ -241,6 +241,18 @@ export interface PanelButton {
   color?: string;
 }
 
+/**
+ * A button's writing made to fit its width: at its own size if it fits, else a little smaller (down to `min` px), else
+ * cut short with "…". `font(px)` sets the size and gives back a measure of text at it. Pure apart from the measure.
+ */
+export function fitLabel(text: string, width: number, font: (px: number) => (t: string) => number, size = 29, min = 22): { text: string; px: number } {
+  for (let px = size; px >= min; px--) if (font(px)(text) <= width) return { text, px };
+  const measure = font(min);
+  let t = text;
+  while (t.length > 1 && measure(`${t}…`) > width) t = t.slice(0, -1);
+  return { text: `${t.trimEnd()}…`, px: min };
+}
+
 /** A flat panel of buttons you point at: drawn on a canvas, hit by its uv. */
 export class Panel {
   readonly mesh: THREE.Mesh;
@@ -253,9 +265,13 @@ export class Panel {
   /** A text box under the title (typing a note), with a caret at its end; null: none. */
   field: string | null = null;
 
+  /** The panel is laid out on a 1024-wide page and drawn at this many canvas pixels to each of its pixels. */
+  private static readonly SHARP = 1.5;
+
   constructor(widthM: number, heightM: number) {
-    this.canvas.width = 1024;
-    this.canvas.height = Math.round((1024 * heightM) / widthM);
+    // 1536 pixels across: about what a headset shows of a half-metre panel at arm's length, so the writing is crisp.
+    this.canvas.width = Math.round(1024 * Panel.SHARP);
+    this.canvas.height = Math.round(((1024 * heightM) / widthM) * Panel.SHARP);
     this.tex = new THREE.CanvasTexture(this.canvas);
     this.tex.colorSpace = THREE.SRGBColorSpace;
     this.mesh = new THREE.Mesh(new THREE.PlaneGeometry(widthM, heightM), new THREE.MeshBasicMaterial({ map: this.tex, transparent: true, depthTest: false }));
@@ -265,9 +281,11 @@ export class Panel {
 
   draw(): void {
     const g = this.canvas.getContext("2d")!;
-    const W = this.canvas.width;
-    const H = this.canvas.height;
-    g.clearRect(0, 0, W, H);
+    g.setTransform(1, 0, 0, 1, 0, 0);
+    g.clearRect(0, 0, this.canvas.width, this.canvas.height);
+    g.setTransform(Panel.SHARP, 0, 0, Panel.SHARP, 0, 0);
+    const W = this.canvas.width / Panel.SHARP;
+    const H = this.canvas.height / Panel.SHARP;
     g.fillStyle = "rgba(16,18,24,0.95)";
     g.beginPath();
     g.roundRect(0, 0, W, H, 36);
@@ -316,14 +334,18 @@ export class Panel {
         g.stroke();
       }
       g.fillStyle = b.on ? "#fff" : "#dfe4ec";
-      g.font = `${b.on ? 700 : 600} 29px system-ui, sans-serif`;
       g.textAlign = "center";
-      g.fillText(b.label, x + w / 2, y + h / 2 + 1);
+      const fit = fitLabel(b.label, w - 20, (px) => {
+        g.font = `${b.on ? 700 : 600} ${px}px system-ui, sans-serif`;
+        return (t: string) => g.measureText(t).width;
+      });
+      g.font = `${b.on ? 700 : 600} ${fit.px}px system-ui, sans-serif`;
+      g.fillText(fit.text, x + w / 2, y + h / 2 + 1);
       g.textAlign = "start";
     }
     g.fillStyle = "#8b95a3";
     g.font = "400 23px system-ui, sans-serif";
-    this.lines.forEach((l, i) => g.fillText(l, 36, H - 28 - (this.lines.length - 1 - i) * 32));
+    this.lines.forEach((l, i) => g.fillText(fitLabel(l, W - 72, () => (t) => g.measureText(t).width, 23, 23).text, 36, H - 28 - (this.lines.length - 1 - i) * 32));
     this.tex.needsUpdate = true;
   }
 

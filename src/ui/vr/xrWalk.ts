@@ -42,7 +42,7 @@ import type { RebuildView } from "../../worker/protocol";
 import { centreOf, itemOfFace, itemOfMove, itemsOf, itemTriangles, itemUvs, type VrItem } from "./items";
 import { cardSprite, discard, disposeSprite, LiveCard, Panel, pinSprite, textSprite, VR_COLORS } from "./vrText";
 import { scaledAbout, scaleText, startScale, twoHandPose, type HeldPose } from "./inspect";
-import type { VrPrefs } from "./vrPrefs";
+import { VR_QUALITY, type VrPrefs } from "./vrPrefs";
 import { RayIndex } from "./rayIndex";
 import { faceCard, faceName, mm, pairCard, type FaceCard } from "./vrMeasure";
 import { closestOnTriangle, meshClosest, primitives } from "../evaluate/meshDistance";
@@ -189,6 +189,9 @@ interface LiveDim {
 }
 const liveObjs = (l: LiveDim): THREE.Object3D[] => [l.line, l.dot, l.card.sprite];
 
+/** How long a message stays up: long enough to read (about 18 characters a second after a glance), 1.8–7 s. */
+export const toastMs = (text: string): number => Math.min(7000, Math.max(1800, 900 + text.length * 55));
+
 export class XrWalk {
   private session: XRSession | null = null;
   private rig = new THREE.Group();
@@ -210,6 +213,11 @@ export class XrWalk {
   private last = 0;
   private toast: THREE.Sprite | null = null;
   private toastUntil = 0;
+  /** When the Sun page was last redrawn while the day plays (page clock, ms). */
+  private sunDrawn = 0;
+  /** This frame's meeting of the right ray and the menu (see frame). */
+  private menuAt: THREE.Intersection | null = null;
+  private menuRay = new THREE.Raycaster(new THREE.Vector3(), new THREE.Vector3(0, 0, -1), 0, 5);
   private startNow: VrStart = { at: [0, 0, 0], heading: 90 };
   private culled: THREE.Object3D[] = [];
   /**
@@ -358,7 +366,11 @@ export class XrWalk {
     const { renderer, scene, model } = this.host;
     renderer.xr.enabled = true;
     renderer.xr.setReferenceSpaceType("local-floor");
+    // How finely to draw (Settings > VR > Picture): set before the session's layer is made.
+    const quality = VR_QUALITY[this.host.prefs().quality ?? "standard"];
+    renderer.xr.setFramebufferScaleFactor(quality.scale);
     await renderer.xr.setSession(session);
+    renderer.xr.setFoveation(quality.foveation);
     this.session = session;
     // The scene as VR wants it: the model on the rig, the rest put away, a sky, a lawn, daylight.
     const box = new THREE.Box3().setFromObject(model);
@@ -715,9 +727,10 @@ export class XrWalk {
       this.host.scene.remove(this.toast);
       disposeSprite(this.toast);
     }
-    this.toast = cardSprite(text, "", VR_COLORS.hover, 0.0005);
+    // Wrapped to a block about 0.65 m wide (a comfortable glance at 1.1 m), and up long enough to read.
+    this.toast = cardSprite(text, "", VR_COLORS.hover, 0.0005, { wrap: 1300 });
     this.host.scene.add(this.toast);
-    this.toastUntil = performance.now() + 1800;
+    this.toastUntil = performance.now() + toastMs(text);
   }
 
   private setRoof(off: boolean, quiet = false): void {
@@ -2170,18 +2183,14 @@ export class XrWalk {
     }
   }
 
-  /** The menu button the right ray points at. */
   /** Where the right hand's ray meets the open menu, if it does. */
   private menuHit(): THREE.Intersection | null {
     const c = this.controller("right");
     if (!c || !this.menuOpen) return null;
-    const o = new THREE.Vector3().setFromMatrixPosition(c.grip.matrixWorld);
-    const d = new THREE.Vector3(0, 0, -1).transformDirection(c.grip.matrixWorld);
-    return new THREE.Raycaster(o, d, 0, 5).intersectObject(this.menu.mesh, false)[0] ?? null;
-  }
-  private menuHover(): string | null {
-    const h = this.menuHit();
-    return h?.uv ? (this.menu.at(h.uv)?.id ?? null) : null;
+    const r = this.menuRay;
+    r.ray.origin.setFromMatrixPosition(c.grip.matrixWorld);
+    r.ray.direction.set(0, 0, -1).transformDirection(c.grip.matrixWorld);
+    return r.intersectObject(this.menu.mesh, false)[0] ?? null;
   }
 
   // ------------------------------------------------------------------ the frame
@@ -2332,7 +2341,11 @@ export class XrWalk {
     this.last = t;
     if (this.playing) {
       this.when = shiftTime(this.when, { minutes: this.playing * dt });
-      if (this.menuOpen && this.page === "sun") this.layoutMenu();
+      // The Sun page's clock kept up a few times a second, not every frame (each redraw sends the panel to the GPU).
+      if (this.menuOpen && this.page === "sun" && t - this.sunDrawn > 200) {
+        this.sunDrawn = t;
+        this.layoutMenu();
+      }
     }
     this.updateSun();
     const am = this.host.mesh();
@@ -2357,10 +2370,14 @@ export class XrWalk {
     const prefs = this.host.prefs();
     const sources = this.session ? [...this.session.inputSources] : [];
     let walking = 0;
-    const hover = this.menuHover();
+    // Where the right ray meets the menu: worked out once a frame, for the hover and the ray's look below.
+    this.menuAt = this.menuHit();
+    const hover = this.menuAt?.uv ? (this.menu.at(this.menuAt.uv)?.id ?? null) : null;
     if (hover !== this.menu.hover && this.menuOpen) {
       this.menu.hover = hover;
       this.menu.draw();
+      // A light tick in the hand as the pointer comes onto a button.
+      if (hover) this.pulse("right", 0.12, 8);
     }
     for (const src of sources) {
       const gp = src.gamepad;
@@ -2512,7 +2529,7 @@ export class XrWalk {
       let len = this.menuOpen ? 2 : 0.6;
       // On the menu: the ray stops at the panel and is drawn over it, a ball where it lands (lit over a button), as
       // menus in VR games do; else drawn among the model as usual.
-      const onMenu = this.menuHit();
+      const onMenu = this.menuAt;
       const rayMat = r.ray.material as THREE.LineBasicMaterial;
       rayMat.depthTest = !this.menuOpen;
       rayMat.opacity = onMenu ? 0.9 : 0.55;
