@@ -123,8 +123,9 @@ export class LiveCard {
   constructor(
     private accent: string,
     unit: number,
+    width = 720,
   ) {
-    this.canvas.width = 720;
+    this.canvas.width = width;
     this.canvas.height = Math.ceil(CARD.pad * 1.5 + CARD.big);
     this.tex = new THREE.CanvasTexture(this.canvas);
     this.tex.colorSpace = THREE.SRGBColorSpace;

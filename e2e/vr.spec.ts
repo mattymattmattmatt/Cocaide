@@ -1078,3 +1078,55 @@ test("next pin stands you on the floor in front of it, facing it (a pin on a wal
   await expect.poll(async () => ((await savedDocument(page)) as { features: { id: string }[] }).features.filter((f) => f.id.startsWith("vr_move")).length).toBe(2);
   expect("vr" in ((await savedDocument(page)) as object)).toBe(false);
 });
+
+test("Go to: a spot saved in VR is kept in the file, renamed at the desk, and stood at again on the next visit; the torch lights up the hand", async ({ page }) => {
+  const doc = (await savedDocument(page)) as Record<string, unknown>;
+  doc.vr = { start: { at: [2000, 1000, 100], heading: 90 } }; // walked in, not held to inspect
+  const text = JSON.stringify(doc);
+  await page.evaluate((text) => localStorage.setItem("cocaide.document.v1", JSON.stringify({ text, savedText: text })), text);
+  await page.reload();
+  await waitForRebuild(page);
+  await page.getByTestId("view-vr").click();
+  await expect.poll(async () => (await vr(page)).active).toBe(true);
+  const press = (id: string) => page.evaluate(`window.__cocaideViewport.vrPress(${JSON.stringify(id)})`);
+  type St = { sun: { torch: boolean } };
+  const st = () => page.evaluate("window.__cocaideViewport.vrState()") as Promise<St>;
+  // The torch: on, then off.
+  await press("sun:torch");
+  await expect.poll(async () => (await st()).sun.torch).toBe(true);
+  await press("sun:torch");
+  await expect.poll(async () => (await st()).sun.torch).toBe(false);
+  // Stand somewhere, save it, go back to the start.
+  await hook(page, (h) => (h as unknown as { vrStandAt(at: number[], heading: number): void }).vrStandAt([6000, 7000, 100], 180));
+  await press("goto");
+  await press("goto:save");
+  await press("goto:start");
+  await page.waitForTimeout(150);
+  expect(Math.hypot((await vr(page)).standing!.at[0] - 6000, (await vr(page)).standing!.at[1] - 7000)).toBeGreaterThan(500);
+  await hook(page, (h) => (h as unknown as { exitVr(): void }).exitVr());
+  await expect.poll(async () => (await vr(page)).active).toBe(false);
+  type Kept = { vr?: { views?: { id: string; name: string; at: number[]; heading: number }[] } };
+  await expect.poll(async () => ((await savedDocument(page)) as Kept).vr?.views?.length).toBe(1);
+  const v = ((await savedDocument(page)) as Kept).vr!.views![0];
+  expect(v.name).toBe("Spot 1");
+  expect(Math.hypot(v.at[0] - 6000, v.at[1] - 7000)).toBeLessThan(50); // where your head was
+  expect(Math.round(v.heading)).toBe(180);
+  // At the desk: renamed in Settings > VR.
+  await page.getByTestId("ask-settings-open").click();
+  await page.getByTestId("settings-tab-vr").click();
+  const name = page.getByTestId(`vr-view-name-${v.id}`);
+  await name.fill("Kitchen bench");
+  await name.press("Enter");
+  await expect.poll(async () => ((await savedDocument(page)) as Kept).vr?.views?.[0].name).toBe("Kitchen bench");
+  await page.getByTestId("ask-settings").getByRole("button", { name: "Cancel" }).click();
+  // Next visit: Go to lists it; clicking it stands you there, facing the same way.
+  await page.getByTestId("view-vr").click();
+  await expect.poll(async () => (await vr(page)).active).toBe(true);
+  await press("goto");
+  await press(`goto:view:${v.id}`);
+  await page.waitForTimeout(150);
+  const s = (await vr(page)).standing!;
+  expect(Math.hypot(s.at[0] - 6000, s.at[1] - 7000)).toBeLessThan(30);
+  expect(Math.abs(((s.heading - 180 + 540) % 360) - 180)).toBeLessThan(5);
+  await hook(page, (h) => (h as unknown as { exitVr(): void }).exitVr());
+});

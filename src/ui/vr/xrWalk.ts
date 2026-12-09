@@ -34,9 +34,9 @@
 // and comes back as it was when you leave.
 
 import * as THREE from "three";
-import { niceName, PIN_COLORS, PIN_TAGS, PIN_WORDS, type PinTag, type VrMove, type VrMeasure, type VrNotes, type VrPin, type VrSite, type VrStart, type VrSun } from "../../doc/vr";
+import { niceName, PIN_COLORS, PIN_TAGS, PIN_WORDS, type PinTag, type VrMove, type VrMeasure, type VrNotes, type VrPin, type VrSite, type VrStart, type VrSun, type VrView, freeViewName } from "../../doc/vr";
 import { sunTimeText } from "../../geom/sun";
-import { btn, cameraPage, keysPage, showPage, sunButtonLabel, sunPage, typeKey, type MenuPage, type Typing } from "./vrMenus";
+import { btn, cameraPage, gotoPage, keysPage, showPage, sunButtonLabel, sunPage, typeKey, type MenuPage, type Typing } from "./vrMenus";
 import { VrSunLight } from "./sunLight";
 import { dropDrawCopy, hideInCopy, makeDrawCopy, type DrawCopy } from "./drawCopy";
 import type { Vec3 } from "../../doc/types";
@@ -192,6 +192,16 @@ const liveObjs = (l: LiveDim): THREE.Object3D[] => [l.line, l.dot, l.card.sprite
 /** How long a message stays up: long enough to read (about 18 characters a second after a glance), 1.8–7 s. */
 export const toastMs = (text: string): number => Math.min(7000, Math.max(1800, 900 + text.length * 55));
 
+/**
+ * A sloping measure's parts, under its length: across (level) and up or down (plumb), when it is neither: "↔ 1,200 mm
+ * · ↕ 820 mm". Empty for one that is level or plumb (within a centimetre).
+ */
+export function splitCaption(a: Vec3, b: Vec3): string {
+  const across = Math.hypot(b[0] - a[0], b[1] - a[1]);
+  const up = Math.abs(b[2] - a[2]);
+  return across > 10 && up > 10 ? `↔ ${mm(across)} · ↕ ${mm(up)}` : "";
+}
+
 export class XrWalk {
   private session: XRSession | null = null;
   private rig = new THREE.Group();
@@ -246,13 +256,19 @@ export class XrWalk {
   private gizmo = new THREE.Group();
   /** Show / hide: what is hidden in VR (components in an assembly, bodies in a part), and the menu's page of it. */
   private hiddenGroups = new Set<string>();
-  private page: "main" | "show" | "keys" | "sun" | "camera" = "main";
+  private page: "main" | "show" | "keys" | "sun" | "camera" | "goto" = "main";
+  private gotoPageNo = 0;
+  /** Places saved in this visit (Go to > Save this spot): to the document when you leave. */
+  private newViews: VrView[] = [];
   /** The camera (the Camera tool): held in the right hand; the photos taken this visit. */
   private cam = new VrCamera();
   private photosTaken = 0;
   private lastPhoto: { width: number; height: number; caption: string; bytes: number } | null = null;
   /** The daylight: the sun (casting shadows) where the site, date and time put it, the fill, the sky (./sunLight). */
   private light: VrSunLight;
+  private torch: THREE.SpotLight;
+  /** The torch's glass, on the left hand while it is on. */
+  private torchLens: THREE.Mesh;
   /** Soft shading: an occlusion field from what is shown, read by the materials (src/ui/vr/vrAo.ts). */
   private ao = new VrAo(
     () => this.aoSources(),
@@ -270,6 +286,9 @@ export class XrWalk {
   private pinObjs = new Map<string, THREE.Object3D[]>();
   private measures: Measure[] = [];
   /** A measure started: its first point, and the line to where you point now (made once, moved each frame). */
+  /** Measuring points, before the first click: how high the point aimed at is above the floor under it. */
+  private heightCard: LiveCard | null = null;
+  private heightKey = "";
   /** What is drawn of the measures kept in the document from earlier visits. */
   private keptMeasures: THREE.Object3D[] = [];
   private measuring: { a: Vec3; marker: THREE.Object3D; live: LiveDim | null; pressedAt: number } | null = null;
@@ -316,6 +335,13 @@ export class XrWalk {
     this.floor.add(lawn, grid);
     this.rig.name = "xr-rig";
     this.light = new VrSunLight(host.renderer);
+    // A torch for the dark: a spotlight from the left hand, where it points (switched on the Sun page).
+    this.torch = new THREE.SpotLight(0xfff1dc, 30, 0, 0.42, 0.55, 1.2);
+    this.torch.name = "xr-torch";
+    this.torch.visible = false;
+    this.torchLens = new THREE.Mesh(new THREE.CircleGeometry(0.012, 20), new THREE.MeshBasicMaterial({ color: 0xfff6e0 }));
+    // In the room, not the hand: a photo leaves the hands out, but not the light they shine.
+    this.lights.add(this.torch, this.torch.target);
     this.lights.add(this.light.group);
     this.ground = new THREE.Mesh(new THREE.CircleGeometry(400000, 64), new THREE.MeshLambertMaterial({ color: 0x8aa66a }));
     this.ground.name = "xr-ground";
@@ -410,7 +436,7 @@ export class XrWalk {
     this.last = performance.now();
     renderer.setAnimationLoop(() => this.frame());
     this.host.onChange(true);
-    this.say(this.inspecting ? "Grip to hold it · both grips: turn it, stretch to size it · A: true size" : "Welcome: X for the menu");
+    this.say(this.inspecting ? "Grip to hold it · both grips: turn it, stretch to size it · A: true size" : this.light.dark ? "Welcome: it's night at the site now · X, then Sun, for another time of day or a torch" : "Welcome: X for the menu");
   }
 
   exit(): void {
@@ -449,6 +475,8 @@ export class XrWalk {
     }
     this.controllers = [];
     this.cam.dispose();
+    this.torch.visible = false;
+    this.torchLens.removeFromParent();
     if (this.tool === "camera") this.tool = "teleport";
     this.clearNotes();
     this.hide(null);
@@ -481,7 +509,9 @@ export class XrWalk {
     scene.background = this.background;
     this.session = null;
     this.host.onChange(false);
-    if (pins.length || moves.length || measures.length) this.host.onDone({ pins, moves, measures });
+    const views = this.newViews;
+    this.newViews = [];
+    if (pins.length || moves.length || measures.length || views.length) this.host.onDone({ pins, moves, measures, views });
     this.host.render();
   }
 
@@ -499,6 +529,12 @@ export class XrWalk {
     this.measures = [];
     discard(this.keptMeasures);
     this.keptMeasures = [];
+    if (this.heightCard) {
+      this.heightCard.sprite.removeFromParent();
+      this.heightCard.dispose();
+      this.heightCard = null;
+      this.heightKey = "";
+    }
     if (this.measuring) this.dropMeasuring();
     this.measuring = null;
     this.faceFirst = null;
@@ -1136,7 +1172,7 @@ export class XrWalk {
     const m = this.measuring!;
     this.dropMeasuring();
     if (Math.hypot(b[0] - m.a[0], b[1] - m.a[1], b[2] - m.a[2]) < 1) return;
-    this.measures.push({ a: m.a, b, objs: this.dimension(m.a, b) });
+    this.measures.push({ a: m.a, b, objs: this.dimension(m.a, b, { value: mm(Math.hypot(b[0] - m.a[0], b[1] - m.a[1], b[2] - m.a[2])), caption: splitCaption(m.a, b) }) });
     this.undo.push({ kind: "measure" });
   }
 
@@ -1170,6 +1206,36 @@ export class XrWalk {
     card.sprite.position.set((m.a[0] + at[0]) / 2, (m.a[1] + at[1]) / 2, (m.a[2] + at[2]) / 2);
     card.set(mm(Math.hypot(at[0] - m.a[0], at[1] - m.a[1], at[2] - m.a[2])));
     for (const o of liveObjs(m.live)) o.visible = true;
+  }
+
+  /**
+   * Measuring points, pointing but not yet clicked: a small card at the point saying how high it is above the floor
+   * under it (a switch, a benchtop, a window sill), when it is more than a couple of centimetres up. `c` null: none.
+   */
+  private showHeight(c: Controller | null): void {
+    const at = c ? this.measurePoint(c) : null;
+    if (!at) {
+      if (this.heightCard) this.heightCard.sprite.visible = false;
+      return;
+    }
+    // Worked out again only when the point has moved (a few rays down to the floor).
+    const key = at.map((v) => Math.round(v / 3)).join(",");
+    if (key !== this.heightKey) {
+      this.heightKey = key;
+      const floor = this.floorUnder([at[0], at[1]], at[2] - 10, 0);
+      const up = floor === null ? 0 : at[2] - floor;
+      if (!this.heightCard) {
+        this.heightCard = new LiveCard(VR_COLORS.hover, 0.6, 1000);
+        this.heightCard.sprite.center.set(0.5, -0.5);
+        this.heightCard.sprite.userData.card = true;
+        this.notesGroup.add(this.sized(this.heightCard.sprite));
+      }
+      this.heightCard.sprite.userData.up = up;
+      if (up > 20) this.heightCard.set(`↕ ${mm(up)} above floor`);
+    }
+    const card = this.heightCard!;
+    card.sprite.visible = (card.sprite.userData.up as number) > 20;
+    card.sprite.position.set(...at);
   }
 
   /** The measure being drawn, gone (finished, undone or left): its first dot and the live line, given back. */
@@ -1439,8 +1505,8 @@ export class XrWalk {
   }
 
   /** The highest floor (an upward face) at a point of the plan no higher than `below` (mm), if there is one. */
-  private floorUnder(at: [number, number], below: number): number | null {
-    let top = below + 200;
+  private floorUnder(at: [number, number], below: number, startAbove = 200): number | null {
+    let top = below + startAbove;
     for (let k = 0; k < 6; k++) {
       const from = this.zup.localToWorld(new THREE.Vector3(at[0], at[1], top));
       const to = this.zup.localToWorld(new THREE.Vector3(at[0], at[1], top - 8000));
@@ -1747,6 +1813,11 @@ export class XrWalk {
       this.menu.draw();
       return;
     }
+    if (this.page === "goto") {
+      const pg = gotoPage(this.places(), this.gotoPageNo);
+      this.gotoPageNo = pg.page;
+      return show(pg);
+    }
     if (this.page === "show") {
       const pg = showPage(this.showList(), this.hiddenGroups, this.showPage, this.roofOff, niceName);
       this.showPage = pg.page;
@@ -1758,7 +1829,7 @@ export class XrWalk {
     }
     if (this.page === "sun") {
       const l = this.light;
-      return show(sunPage({ site: l.site, siteGuessed: l.siteGuessed, when: l.when, playing: l.playing, shadows: l.shadows, ao: { on: this.ao.on, failure: this.ao.failure } }));
+      return show(sunPage({ site: l.site, siteGuessed: l.siteGuessed, when: l.when, playing: l.playing, shadows: l.shadows, ao: { on: this.ao.on, failure: this.ao.failure }, torch: this.torch.visible }));
     }
     const tools: [VrTool, string][] = [["teleport", "Teleport"], ["measure", "Measure"], ["pin", "Pin"], ["move", "Move"], ["camera", "Camera"]];
     const tags = PIN_TAGS;
@@ -1768,7 +1839,7 @@ export class XrWalk {
       ...this.measureButtons(b),
       ...tags.map((t, i) => b(`tag:${t}`, PIN_WORDS[t], 0.035 + i * 0.188, row(0.4), 0.178, this.pinTag === t && this.tool === "pin", `#${PIN_COLORS[t].toString(16).padStart(6, "0")}`)),
       b("showhide", this.hiddenGroups.size ? `Show / hide (${this.hiddenGroups.size} hidden)` : "Show / hide", 0.035, row(0.53), 0.3, this.hiddenGroups.size > 0),
-      b("start", "Back to the start", 0.35, row(0.53), 0.3),
+      b("goto", "Go to…", 0.35, row(0.53), 0.3),
       this.host.canInspect?.() ? b("inspect", "Hold it", 0.665, row(0.53), 0.3) : b("dollhouse", this.dollhouse ? "Full size" : "Dollhouse", 0.665, row(0.53), 0.3, !!this.dollhouse),
       b("nextPin", `Next pin (${n.pins.filter((x) => !x.done).length + this.pins.length})`, 0.035, row(0.66), 0.22),
       b("undo", "Undo", 0.27, row(0.66), 0.22),
@@ -1841,7 +1912,27 @@ export class XrWalk {
     } else if (id === "showhide") {
       this.page = "show";
       this.showPage = 0;
-    } else if (id === "show:back") this.page = "main";
+    } else if (id === "show:back" || id === "goto:back") this.page = "main";
+    else if (id === "goto") {
+      this.page = "goto";
+      this.gotoPageNo = 0;
+    } else if (id === "goto:start") {
+      this.goStart();
+      this.say("At the start");
+    } else if (id.startsWith("goto:view:")) {
+      const v = this.places().find((x) => x.id === id.slice(10));
+      if (v) {
+        if (this.inspecting) this.toWalk(false);
+        this.leaveDollhouse();
+        this.lift = 0;
+        // Your head where it was when saved (not the room's middle), looking the same way.
+        const h = (v.heading * Math.PI) / 180;
+        this.standFacing(v.at, [v.at[0] + Math.cos(h) * 1000, v.at[1] + Math.sin(h) * 1000, v.at[2]]);
+        this.say(v.name);
+      }
+    } else if (id === "goto:save") this.saveSpot();
+    else if (id === "goto:prev") this.gotoPageNo = Math.max(0, this.gotoPageNo - 1);
+    else if (id === "goto:next") this.gotoPageNo = (this.gotoPageNo + 1) % Math.max(1, Math.ceil((this.places().length + 1) / 10));
     else if (id === "sun:back") this.page = this.tool === "camera" ? "camera" : "main";
     else if (id === "sun") this.page = "sun";
     else if (id.startsWith("sun:")) this.sunPick(id.slice(4));
@@ -1879,6 +1970,20 @@ export class XrWalk {
     for (const c of this.controllers) this.hintFor(c);
   }
 
+  /** The places to go to: those in the document, then those saved in this visit. */
+  private places(): VrView[] {
+    return [...this.host.notes().views, ...this.newViews];
+  }
+
+  /** Where you stand now, the way you face, kept as a place to come back to ("Spot 3"). */
+  private saveSpot(): void {
+    if (this.dollhouse || this.inspecting) return void this.say("Stand in it at full size to save a spot");
+    const s = this.standing();
+    const name = freeViewName(this.places());
+    this.newViews.push({ id: newId("view"), name, at: s.at.map((v) => Math.round(v)) as Vec3, heading: s.heading });
+    this.say(`Saved: ${name} (rename it at the desk: Settings > VR)`);
+  }
+
   /** A button of the Camera page. */
   private cameraPick(what: string): void {
     const c = this.cam;
@@ -1907,6 +2012,7 @@ export class XrWalk {
     if (this.toast) out.push(this.toast);
     if (this.faceHover) out.push(...this.faceHover.objs, this.faceHover.label);
     if (this.measuring) out.push(this.measuring.marker, ...(this.measuring.live ? liveObjs(this.measuring.live) : []));
+    if (this.heightCard) out.push(this.heightCard.sprite);
     if (!this.cam.notes) {
       for (const objs of this.pinObjs.values()) out.push(...objs);
       for (const m of this.measures) out.push(...m.objs);
@@ -1944,6 +2050,10 @@ export class XrWalk {
 
   /** A button of the Sun page. */
   private sunPick(what: string): void {
+    if (what === "torch") {
+      this.torch.visible = !this.torch.visible;
+      return this.say(this.torch.visible ? "Torch on: it lights where your left hand points" : "Torch off");
+    }
     const said = this.light.pick(what);
     if (said) this.say(said);
     if (what === "ao" && this.ao.failure) this.say("Soft shading can't run on this headset");
@@ -2256,6 +2366,7 @@ export class XrWalk {
       r.ray.scale.z = len;
       r.ray.visible = !holding || this.menuOpen;
       if (this.tool === "measure" && !this.menuOpen && this.measureMode === "points") this.liveMeasure(r);
+      this.showHeight(this.tool === "measure" && !this.menuOpen && this.measureMode === "points" && !this.measuring && !this.inspecting && !this.dollhouse ? r : null);
       if (this.tool === "measure" && !this.menuOpen && this.measureMode === "faces") this.hoverFace(r);
       else this.clearFaceHover();
     }
@@ -2278,6 +2389,15 @@ export class XrWalk {
         this.toast.position.copy(this.head()).add(fwd.multiplyScalar(1.1));
       }
     }
+    // The torch shines from the left hand, the way it points, while it is on.
+    const left = this.controller("left");
+    if (this.torch.visible && left) {
+      if (this.torchLens.parent !== left.grip) left.grip.add(this.torchLens);
+      this.torch.position.setFromMatrixPosition(left.grip.matrixWorld);
+      this.torch.target.position.set(0, 0, -1).applyMatrix4(left.grip.matrixWorld);
+      this.torch.target.updateMatrixWorld();
+    }
+    this.torchLens.visible = this.torch.visible;
     // The camera's screen: what its lens sees now.
     if (this.tool === "camera" && r) {
       if (this.cam.device.parent !== r.grip) this.holdCamera();
@@ -2347,6 +2467,8 @@ export class XrWalk {
       measureMode: this.measureMode,
       cards: this.measures.filter((m) => m.text).map((m) => m.text),
       faceHover: this.faceHover?.text ?? null,
+      /** Measuring points: the height above the floor shown at the pointer (mm), null when none is. */
+      heightShown: this.heightCard?.sprite.visible ? Math.round(this.heightCard.sprite.userData.up as number) : null,
       pins: this.pins.map((p) => ({ tag: p.tag, at: p.at, ...(p.text ? { text: p.text } : {}) })),
       typing: this.typing?.text ?? null,
       moved: [...this.placed.values()].map((p) => ({ key: p.item.key, move: p.move, turn: p.turn })),
@@ -2378,7 +2500,7 @@ export class XrWalk {
         roll: Math.round(((Math.asin(Math.max(-1, Math.min(1, new THREE.Vector3(1, 0, 0).applyQuaternion(this.cam.lens.quaternion).y))) * 180) / Math.PI) * 10) / 10,
         shift: this.cam.lens.view?.enabled ? Math.round((-this.cam.lens.view.offsetY / (this.cam.lens.view.fullHeight / 2)) * 1000) / 1000 : 0,
       },
-      sun: { ...this.light.state(this.zup, this.host.scene), lines: this.page === "sun" && this.menuOpen ? this.menu.lines : [] },
+      sun: { ...this.light.state(this.zup, this.host.scene), lines: this.page === "sun" && this.menuOpen ? this.menu.lines : [], torch: this.torch.visible && !!this.torchLens.parent },
       held: (() => {
         const p = this.heldPose();
         const c = this.heldCentre();

@@ -139,3 +139,18 @@ describe("VR notes kept for the desk: measures, pins ticked off", () => {
     expect(replaceNotes({ measures: [m] }, { measures: [] })).toBeNull();
   });
 });
+
+import { freeViewName } from "../src/doc/vr";
+
+describe("places saved in VR", () => {
+  it("are checked, added and replaced; a free name follows the last", () => {
+    const v = { id: "v1", name: "Spot 1", at: [1000, 2000, 100] as [number, number, number], heading: 90 };
+    const vr = withNotes(undefined, { views: [v] });
+    expect(vrProblems(vr)).toEqual([]);
+    expect(vrNotesOf({ ...base, vr }).views).toEqual([v]);
+    expect(vrProblems({ views: [{ id: "x", name: "", at: [0, 0, 0], heading: 0 }] }).length).toBeGreaterThan(0);
+    expect(replaceNotes(vr, { views: [] })).toBeNull();
+    expect(freeViewName([v])).toBe("Spot 2");
+    expect(freeViewName([])).toBe("Spot 1");
+  });
+});

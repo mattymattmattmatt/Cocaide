@@ -1,5 +1,5 @@
 import type { Vec3 } from "../../doc/types";
-import type { VrMeasure, VrMove, VrNotes, VrPin, VrSite, VrStart, VrSun } from "../../doc/vr";
+import type { VrMeasure, VrMove, VrNotes, VrPin, VrSite, VrStart, VrSun, VrView } from "../../doc/vr";
 
 /** What a view needs for the VR walkthrough: its start point, and placing it (Settings > VR > Set the start point). */
 export interface VrViewProps {
@@ -17,6 +17,8 @@ export interface VrViewProps {
   moves?: VrMove[];
   /** Measures kept from VR: drawn as dimension lines with their writing. */
   measures?: VrMeasure[];
+  /** Named places to stand (VR's Go to page). */
+  views?: VrView[];
   /** Don't draw them on the desktop (the review panel's eye). */
   notesHidden?: boolean;
   /** What was added in a visit to VR, when you leave it. */

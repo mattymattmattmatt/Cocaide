@@ -997,6 +997,7 @@ export function App() {
     pins: vrNotes.pins,
     moves: vrNotes.moves,
     measures: vrNotes.measures,
+    views: vrNotes.views,
     notesHidden: vrNotesHidden,
     focus: vrFocus,
     photoCount: walkPhotos.length,
@@ -1004,7 +1005,7 @@ export function App() {
     onNotes: (notes) => {
       const problem = d.dispatch({ type: "setVr", vr: withNotes(vrSettings(), notes) });
       const count = (n: number, one: string) => (n ? `${n} ${one}${n === 1 ? "" : "s"}` : "");
-      const what = [count(notes.pins?.length ?? 0, "pin"), count(notes.moves?.length ?? 0, "move"), count(notes.measures?.length ?? 0, "measure")].filter(Boolean).join(", ");
+      const what = [count(notes.pins?.length ?? 0, "pin"), count(notes.moves?.length ?? 0, "move"), count(notes.measures?.length ?? 0, "measure"), count(notes.views?.length ?? 0, "place")].filter(Boolean).join(", ");
       setNotice(problem ? { kind: "error", text: problem } : { kind: "info", text: `From VR: ${what}, kept as notes (VR notes, at the top of the view). Save the file to keep them.` });
     },
     onPlaced: (start) => {
@@ -4112,6 +4113,8 @@ export function App() {
                 const problem = patchVr({ start: undefined });
                 if (problem) setNotice({ kind: "error", text: problem });
               },
+              views: vrNotes.views,
+              onViews: (views) => setVrNotes({ views }),
               site: vrSun.site,
               sun: vrSun.sun,
               onSun: (patch) => {

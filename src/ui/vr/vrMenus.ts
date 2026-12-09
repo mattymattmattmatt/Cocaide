@@ -78,6 +78,8 @@ export interface SunPageState {
   playing: number;
   shadows: boolean;
   ao: { on: boolean; failure: string | null };
+  /** The torch in the left hand is on. */
+  torch?: boolean;
 }
 
 /** The clock on a menu's Sun button: "Sun · 10:30am". */
@@ -102,6 +104,7 @@ export function sunPage(s: SunPageState): MenuPage {
     btn("sun:play", s.playing ? "Stop the day" : "Play the day", x4(2), 0.53, W4, s.playing !== 0),
     btn("sun:shadows", s.shadows ? "Shadows: on" : "Shadows: off", x4(3), 0.53, W4, s.shadows),
     btn("sun:ao", s.ao.failure ? "Soft shading: n/a" : s.ao.on ? "Soft shading: on" : "Soft shading: off", x4(0), 0.66, W4, s.ao.on && !s.ao.failure),
+    btn("sun:torch", s.torch ? "Torch: on" : "Torch: off", x4(1), 0.66, W4, !!s.torch),
     btn("sun:back", "Back", x4(3), 0.66, W4),
   ];
   const lines = sunLines(s.site, s.siteGuessed, s.when);
@@ -147,6 +150,29 @@ export function cameraPage(c: CameraPageState): MenuPage {
           ? "Upright: the camera stays level and the frame shifts, so walls stay straight up"
           : "Kept in this browser: open Photos at the desk to download or share them",
     ],
+  };
+}
+
+// ------------------------------------------------------------------ Go to
+
+/** The Go to page: the start and the places saved (ten to a page), and saving where you stand as another. */
+export function gotoPage(places: { id: string; name: string }[], page: number): { page: number } & MenuPage {
+  const per = 10;
+  const all = [{ id: "start", name: "The start" }, ...places];
+  const pages = Math.max(1, Math.ceil(all.length / per));
+  const at = Math.min(page, pages - 1);
+  const shown = all.slice(at * per, at * per + per);
+  return {
+    page: at,
+    title: `Go to (${places.length} place${places.length === 1 ? "" : "s"} saved)`,
+    field: null,
+    buttons: [
+      ...shown.map((p, i) => btn(`goto:${p.id === "start" ? "start" : `view:${p.id}`}`, p.name, 0.035 + (i % 2) * 0.475, 0.13 + Math.floor(i / 2) * 0.1, 0.455, false, undefined, 0.088)),
+      ...(pages > 1 ? [btn("goto:prev", "◀", 0.035, 0.68, 0.1), btn("goto:next", `▶ ${at + 1}/${pages}`, 0.145, 0.68, 0.16)] : []),
+      btn("goto:save", "Save this spot", 0.32, 0.68, 0.3),
+      btn("goto:back", "Back", 0.79, 0.68, 0.175),
+    ],
+    lines: ["Click a place to stand there · Save this spot keeps where you stand, the way you face (name it at the desk)"],
   };
 }
 

@@ -2702,7 +2702,7 @@ export function Viewport({
       view: () => shownView,
       mesh: () => mesh,
       hideFaces,
-      notes: () => ({ pins: vrLive.current?.pins ?? [], moves: vrLive.current?.moves ?? [], measures: vrLive.current?.measures ?? [] }),
+      notes: () => ({ pins: vrLive.current?.pins ?? [], moves: vrLive.current?.moves ?? [], measures: vrLive.current?.measures ?? [], views: vrLive.current?.views ?? [] }),
       onChange: (on) => vrLive.current?.onVr?.(on),
       onDone: (notes) => vrLive.current?.onNotes?.(notes),
       canInspect: () => !!vrLive.current?.inspect,

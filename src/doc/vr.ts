@@ -43,11 +43,21 @@ export interface VrMeasure {
   made?: string;
 }
 
-/** What VR leaves in the document for the desk: pins, moved furniture, measures. */
+/** A place to stand in VR, by name ("Kitchen", "Deck"): picked from VR's Go to page. */
+export interface VrView {
+  id: string;
+  name: string;
+  /** Where you stand (on the floor, model mm) and the way you face (degrees counter-clockwise from +X). */
+  at: Vec3;
+  heading: number;
+}
+
+/** What VR leaves in the document for the desk: pins, moved furniture, measures, and places saved to go back to. */
 export interface VrNotes {
   pins: VrPin[];
   moves: VrMove[];
   measures: VrMeasure[];
+  views: VrView[];
 }
 
 /** A body moved in VR: which one (in an assembly, the component it is in and its own name on its part), how far, how much turned about its middle. */
@@ -91,6 +101,7 @@ export interface VrSettings {
   pins?: VrPin[];
   moves?: VrMove[];
   measures?: VrMeasure[];
+  views?: VrView[];
 }
 
 const num = (v: unknown) => typeof v === "number" && Number.isFinite(v);
@@ -100,7 +111,7 @@ const obj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "o
 /** What is wrong with a document's `vr`, as [path, message] pairs (none when it is right). */
 export function vrProblems(raw: unknown): [string, string][] {
   const out: [string, string][] = [];
-  const fields = ["start", "site", "sun", "pins", "moves", "measures"];
+  const fields = ["start", "site", "sun", "pins", "moves", "measures", "views"];
   if (!obj(raw)) return [["vr", `must be an object: { ${fields.map((f) => `${f}?`).join(", ")} }`]];
   for (const k of Object.keys(raw)) if (!fields.includes(k)) out.push(["vr", `unknown field "${k}" (allowed: ${fields.join(", ")})`]);
   const keys = (o: Record<string, unknown>, path: string, allowed: string[]) => {
@@ -139,7 +150,7 @@ export function vrProblems(raw: unknown): [string, string][] {
     }
   }
   const ids = new Set<string>();
-  const list = (key: "pins" | "moves" | "measures", check: (o: Record<string, unknown>, path: string) => void) => {
+  const list = (key: "pins" | "moves" | "measures" | "views", check: (o: Record<string, unknown>, path: string) => void) => {
     const v = raw[key];
     if (v === undefined) return;
     if (!Array.isArray(v)) return void out.push([`vr.${key}`, "must be a list"]);
@@ -174,6 +185,12 @@ export function vrProblems(raw: unknown): [string, string][] {
     if (!vec(o.b)) out.push([`${path}.b`, "must be a point [x, y, z] (mm): where it ends"]);
     if (o.text !== undefined && (typeof o.text !== "string" || o.text.length > 200)) out.push([`${path}.text`, "must be text, at most 200 characters"]);
   });
+  list("views", (o, path) => {
+    keys(o, path, ["id", "name", "at", "heading", "made"]);
+    if (typeof o.name !== "string" || !o.name.trim() || o.name.length > 60) out.push([`${path}.name`, "must be a name, at most 60 characters"]);
+    if (!vec(o.at)) out.push([`${path}.at`, "must be a point [x, y, z] (mm): where you stand, on the floor"]);
+    if (!num(o.heading)) out.push([`${path}.heading`, "must be degrees counter-clockwise from +X: the way you face"]);
+  });
   return out;
 }
 
@@ -195,7 +212,7 @@ export function vrStartOf(doc: unknown): VrStart | null {
 /** The document's VR notes (none when it has none, or they are not valid). */
 export function vrNotesOf(doc: unknown): VrNotes {
   const vr = vrOf(doc);
-  return { pins: vr?.pins ?? [], moves: vr?.moves ?? [], measures: vr?.measures ?? [] };
+  return { pins: vr?.pins ?? [], moves: vr?.moves ?? [], measures: vr?.measures ?? [], views: vr?.views ?? [] };
 }
 
 /**
@@ -208,6 +225,7 @@ export function withNotes(vr: VrSettings | undefined, add: Partial<VrNotes>): Vr
   const moves = add.moves ?? [];
   if (pins.length) next.pins = [...(vr?.pins ?? []), ...pins];
   if (add.measures?.length) next.measures = [...(vr?.measures ?? []), ...add.measures];
+  if (add.views?.length) next.views = [...(vr?.views ?? []), ...add.views];
   if (moves.length) {
     const all = [...(vr?.moves ?? [])];
     for (const m of moves) {
@@ -323,11 +341,19 @@ export function acceptMoves(doc: Doc, ids: string[]): { doc: Doc; notes: string[
 /** The `vr` settings with these notes in place of what it had (empty lists dropped); null when nothing is left. */
 export function replaceNotes(vr: VrSettings | undefined, notes: Partial<VrNotes>): VrSettings | null {
   const next: VrSettings = { ...(vr ?? {}) };
-  for (const k of ["pins", "moves", "measures"] as const) {
+  for (const k of ["pins", "moves", "measures", "views"] as const) {
     if (!(k in notes)) continue;
     const list = notes[k] ?? [];
     if (list.length) (next as Record<string, unknown>)[k] = list;
     else delete next[k];
   }
   return Object.keys(next).length ? next : null;
+}
+
+/** A name for a new place that isn't taken: "Spot 1", "Spot 2"... */
+export function freeViewName(views: VrView[], base = "Spot"): string {
+  const used = new Set(views.map((v) => v.name));
+  let n = 1;
+  while (used.has(`${base} ${n}`)) n++;
+  return `${base} ${n}`;
 }

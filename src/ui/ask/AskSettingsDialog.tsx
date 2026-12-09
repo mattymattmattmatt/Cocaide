@@ -11,7 +11,7 @@ import { loadSpin, saveSpin } from "../sketcher/modify";
 import { MAX_ROTATE_SPEED, MIN_ROTATE_SPEED, resetViewPrefs, setViewPrefs, useViewPrefs } from "../viewport/viewPrefs";
 import { HAS_PROXY, type AskSettings, type Provider } from "./settings";
 import { setVrPrefs, useVrPrefs, vrSupported, type VrQuality } from "../vr/vrPrefs";
-import type { VrSite, VrStart, VrSun } from "../../doc/vr";
+import type { VrSite, VrStart, VrSun, VrView } from "../../doc/vr";
 import { OllamaSettingsPanel } from "./OllamaSettings";
 import { ClaudeCodeSettingsPanel } from "./ClaudeCodeSettings";
 
@@ -38,6 +38,9 @@ interface Props {
     site?: VrSite | null;
     sun?: VrSun | null;
     onSun?(patch: { site?: VrSite | null; sun?: VrSun | null }): void;
+    /** Places saved in VR (Go to > Save this spot): renamed or removed here. */
+    views?: VrView[];
+    onViews?(views: VrView[]): void;
   };
   /** Live link: follow a part file through the bridge (the settings as typed, not yet saved). */
   onFollow?(path: string, bridge: AskSettings["bridge"]): void;
@@ -225,6 +228,7 @@ function VrTab({ vr }: { vr?: Props["vr"] }) {
           <span className="muted small">Click the floor where you want to stand, then the way to face. It is saved in the file, so whoever opens it in a headset starts there.</span>
         </span>
       </div>
+      {vr?.onViews && (vr.views?.length ?? 0) > 0 && <VrViewFields views={vr.views ?? []} onViews={vr.onViews} />}
       {vr?.onSun && <VrSunFields site={vr.site ?? null} sun={vr.sun ?? null} onSun={vr.onSun} />}
       <label className="field">
         <span className="field-label">Show the start</span>
@@ -642,5 +646,41 @@ function KeyboardTab() {
         </table>
       </div>
     </>
+  );
+}
+
+/** The places saved in VR: rename (on leaving the box) or remove each. */
+function VrViewFields({ views, onViews }: { views: VrView[]; onViews(views: VrView[]): void }) {
+  return (
+    <div className="field">
+      <span className="field-label">Places</span>
+      <span className="vr-start">
+        {views.map((v) => (
+          <span className="row" key={v.id}>
+            <input
+              type="text"
+              defaultValue={v.name}
+              maxLength={60}
+              aria-label={`Name of ${v.name}`}
+              data-testid={`vr-view-name-${v.id}`}
+              onBlur={(e) => {
+                const name = e.target.value.trim();
+                if (name && name !== v.name) onViews(views.map((x) => (x.id === v.id ? { ...x, name } : x)));
+                else e.target.value = v.name;
+              }}
+              onKeyDown={(e) => {
+                if (e.key !== "Enter") return;
+                e.preventDefault(); // not the dialog's Save
+                (e.target as HTMLInputElement).blur();
+              }}
+            />
+            <button type="button" className="link" onClick={() => onViews(views.filter((x) => x.id !== v.id))} data-testid={`vr-view-delete-${v.id}`}>
+              Remove
+            </button>
+          </span>
+        ))}
+        <span className="muted small">Saved in VR with the menu&apos;s Go to &gt; Save this spot; the headset&apos;s Go to page lists them to stand at.</span>
+      </span>
+    </div>
   );
 }
