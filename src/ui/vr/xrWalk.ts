@@ -35,8 +35,10 @@
 
 import * as THREE from "three";
 import { niceName, PIN_COLORS, PIN_TAGS, PIN_WORDS, type PinTag, type VrMove, type VrPin, type VrSite, type VrStart, type VrSun } from "../../doc/vr";
-import { keyDate, shiftTime, sunDirection, sunPosition, sunriseSunset, sunTimeText, type SunTime } from "../../geom/sun";
-import { lightFor, siteFor, startTime, sunLines } from "./vrSun";
+import { sunTimeText } from "../../geom/sun";
+import { btn, cameraPage, keysPage, showPage, sunButtonLabel, sunPage, typeKey, type MenuPage, type Typing } from "./vrMenus";
+import { VrSunLight } from "./sunLight";
+import { dropDrawCopy, hideInCopy, makeDrawCopy, type DrawCopy } from "./drawCopy";
 import type { Vec3 } from "../../doc/types";
 import type { RebuildView } from "../../worker/protocol";
 import { centreOf, itemOfFace, itemOfMove, itemsOf, itemTriangles, itemUvs, type VrItem } from "./items";
@@ -47,7 +49,7 @@ import { RayIndex } from "./rayIndex";
 import { faceCard, faceName, mm, pairCard, type FaceCard } from "./vrMeasure";
 import { closestOnTriangle, meshClosest, primitives } from "../evaluate/meshDistance";
 import type { FaceInfo } from "../../kernel/topology";
-import { FOCAL_MAX, FOCAL_MIN, LENSES, LEVEL_WORDS, lensText, SHAPES, VrCamera, type Level, type Shape } from "./vrCamera";
+import { FOCAL_MAX, FOCAL_MIN, lensText, VrCamera, type Level, type Shape } from "./vrCamera";
 import { pixelsToJpeg, savePhoto } from "../photos/store";
 import { VrAo, type AoSource } from "./vrAo";
 import { SolidSurfaces } from "./solidSurfaces";
@@ -170,8 +172,6 @@ const SELECTED = 0x30a46c;
 /** A turn handle's step (degrees). */
 /** How far below your feet walking looks for a floor to come down to (m), and the most it drops a frame. */
 const FALL_REACH = 6;
-/** The longest note typed on a pin (the file allows 500). */
-const NOTE_MAX = 200;
 const FALL_STEP = 0.12;
 /** The right stick up and down lifts you like a lift: how fast at full tilt (m/s), and how far down and up it goes (m). */
 const LIFT_SPEED = 0.6;
@@ -220,12 +220,8 @@ export class XrWalk {
   private menuRay = new THREE.Raycaster(new THREE.Vector3(), new THREE.Vector3(0, 0, -1), 0, 5);
   private startNow: VrStart = { at: [0, 0, 0], heading: 90 };
   private culled: THREE.Object3D[] = [];
-  /**
-   * What VR draws of the model: its triangles sorted by look, one draw call each (the model's own mesh draws runs of
-   * faces, which for a house can be hundreds of calls, each made twice, once an eye). The model's mesh stays, hidden,
-   * for pointing at; `at` is each of its triangles' place in the copy.
-   */
-  private draw: { from: THREE.Mesh; mesh: THREE.Mesh; at: Int32Array; index: Uint32Array } | null = null;
+  /** What VR draws of the model: its triangles sorted by look (./drawCopy). */
+  private draw: DrawCopy | null = null;
   /** The model's triangles in a tree for rays (src/ui/vr/rayIndex), built once a view; the triangles hidden in VR skipped. */
   private rays: { view: RebuildView; index: RayIndex; skip: Uint8Array; faceOf: Int32Array } | null = null;
   // Tools.
@@ -255,14 +251,8 @@ export class XrWalk {
   private cam = new VrCamera();
   private photosTaken = 0;
   private lastPhoto: { width: number; height: number; caption: string; bytes: number } | null = null;
-  /** The sun: its light (casting shadows), the site it is worked out for, and the date and time now. */
-  private sun = new THREE.DirectionalLight(0xffffff, 1.6);
-  private back = new THREE.DirectionalLight(0xffffff, 0.6);
-  private ambient = new THREE.AmbientLight(0xffffff, 0.9);
-  private site: VrSite = { latitude: 35, longitude: 0, utcOffset: 0, north: 90 };
-  private siteGuessed = true;
-  private when: SunTime = { year: 2026, month: 6, day: 21, minutes: 720 };
-  private shadows = true;
+  /** The daylight: the sun (casting shadows) where the site, date and time put it, the fill, the sky (./sunLight). */
+  private light: VrSunLight;
   /** Soft shading: an occlusion field from what is shown, read by the materials (src/ui/vr/vrAo.ts). */
   private ao = new VrAo(
     () => this.aoSources(),
@@ -272,15 +262,8 @@ export class XrWalk {
   private solid = new SolidSurfaces();
   /** The lawn's height in the model's frame (mm): the ground the soft shading darkens towards. */
   private aoGround = 0;
-  /** Playing the day: sun minutes per real second (0: still). */
-  private playing = 0;
-  /** The model's box when VR started (mm, model axes): what the sun's shadows have to cover. */
-  private modelBox = new THREE.Box3();
-  /** Meshes made to cast and take shadows in VR, and how they were. */
-  private shadowed: { mesh: THREE.Mesh; cast: boolean; receive: boolean }[] = [];
-  private shadowMapWas = false;
   /** Typing a note's words (the menu shows a keyboard): the pin, what is typed so far, shift for the next letter. */
-  private typing: { pin: string; text: string; shift: boolean } | null = null;
+  private typing: Typing | null = null;
   private showPage = 0;
   private greenMat = new THREE.MeshLambertMaterial({ color: SELECTED, emissive: SELECTED, emissiveIntensity: 0.35 });
   private pins: VrPin[] = [];
@@ -330,13 +313,8 @@ export class XrWalk {
     grid.position.y = 0.002;
     this.floor.add(lawn, grid);
     this.rig.name = "xr-rig";
-    this.sun.name = "xr-sun";
-    this.sun.position.set(30, 50, 20);
-    this.sun.shadow.mapSize.set(2048, 2048);
-    this.sun.shadow.bias = -0.0004;
-    this.sun.shadow.normalBias = 0.02;
-    this.back.position.set(-25, 30, -40);
-    this.lights.add(this.sun, this.sun.target, this.back, this.ambient);
+    this.light = new VrSunLight(host.renderer);
+    this.lights.add(this.light.group);
     this.ground = new THREE.Mesh(new THREE.CircleGeometry(400000, 64), new THREE.MeshLambertMaterial({ color: 0x8aa66a }));
     this.ground.name = "xr-ground";
     this.target = new THREE.Mesh(new THREE.RingGeometry(0.18, 0.24, 40).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0x4fc3f7, transparent: true, opacity: 0.9, depthTest: false }));
@@ -400,7 +378,7 @@ export class XrWalk {
     scene.add(this.rig, this.lights, this.target, this.vignette, this.pointer, this.menuDot);
     this.background = scene.background;
     scene.background = new THREE.Color(0xbfd9ef);
-    this.startSun(model, box);
+    this.light.start(this.host.sun?.() ?? { site: null, sun: null }, model, box, [this.ground, ...this.floor.children]);
     this.startNow = this.host.start() ?? defaultStart(box);
     if (this.host.startInspecting?.()) this.toInspect(false);
     else this.toWalk(false);
@@ -473,7 +451,7 @@ export class XrWalk {
     this.ao.stop();
     this.solid.release();
     this.rays = null;
-    this.stopSun();
+    this.light.stop();
     scene.add(model);
     for (const o of this.culled) o.frustumCulled = true;
     this.culled = [];
@@ -1360,22 +1338,10 @@ export class XrWalk {
     this.toggleMenu("keys");
     this.say("Type the note · Done puts it on the pin");
   }
-  /** A key pressed: a letter (capitalised at the start of a sentence, or after shift), space, backspace, shift. */
+  /** A key pressed (see typeKey in ./vrMenus). */
   private typeKey(key: string): void {
-    const t = this.typing;
-    if (!t) return;
-    if (key === "shift") t.shift = !t.shift;
-    else if (key === "back") t.text = t.text.slice(0, -1);
-    else if (key === "space") {
-      if (t.text && !t.text.endsWith(" ")) t.text += " ";
-    } else if (key === "clear") t.text = "";
-    else if (t.text.length < NOTE_MAX) {
-      // A new sentence starts with a capital; shift does the next letter the other way.
-      const start = !t.text.trim() || /[.!?]\s$/.test(t.text);
-      const upper = start !== t.shift;
-      t.text += upper ? key.toUpperCase() : key;
-      t.shift = false;
-    }
+    if (!this.typing) return;
+    typeKey(this.typing, key);
     this.layoutMenu();
   }
   /** Done: the words on the pin (none: just "Note"), the keyboard put away. */
@@ -1735,138 +1701,20 @@ export class XrWalk {
     return Math.atan2(-v.z, v.x);
   }
 
-  // ------------------------------------------------------------------ the sun
-
-  /** The sun as VR starts: the document's site (or a guess) and date and time (or now), shadows on, the model casting them. */
-  private startSun(model: THREE.Object3D, box: THREE.Box3): void {
-    const doc = this.host.sun?.() ?? { site: null, sun: null };
-    const offset = -new Date().getTimezoneOffset() / 60;
-    let tz = "";
-    try {
-      tz = Intl.DateTimeFormat().resolvedOptions().timeZone ?? "";
-    } catch {
-      tz = "";
-    }
-    const s = siteFor(doc.site, tz, offset);
-    this.site = s.site;
-    this.siteGuessed = s.guessed;
-    this.when = startTime(doc.sun, new Date(), this.site.utcOffset);
-    this.shadows = doc.sun?.shadows !== false;
-    this.playing = 0;
-    this.modelBox.copy(box);
-    const renderer = this.host.renderer;
-    this.shadowMapWas = renderer.shadowMap.enabled;
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-    this.markShadows(model);
-    this.setShadows(this.shadows);
-  }
-
-  /** Every mesh of the model (and the ground) casts and takes shadows; edges and lines don't. */
-  private markShadows(root: THREE.Object3D): void {
-    const mark = (o: THREE.Object3D, cast: boolean) => {
-      const m = o as THREE.Mesh;
-      if (!m.isMesh || this.shadowed.some((x) => x.mesh === m)) return;
-      this.shadowed.push({ mesh: m, cast: m.castShadow, receive: m.receiveShadow });
-      m.castShadow = cast;
-      m.receiveShadow = true;
-    };
-    root.traverse((o) => mark(o, true));
-    mark(this.ground, false);
-    for (const o of this.floor.children) mark(o, false);
-  }
-
-  /** Shadows on or off (the materials recompiled to suit). */
-  private setShadows(on: boolean): void {
-    this.shadows = on;
-    const renderer = this.host.renderer;
-    if (renderer.shadowMap.enabled !== on) {
-      renderer.shadowMap.enabled = on;
-      for (const { mesh } of this.shadowed) for (const mat of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) mat.needsUpdate = true;
-    }
-    this.sun.castShadow = on;
-  }
-
-  /** Back as the desktop had it. */
-  private stopSun(): void {
-    for (const { mesh, cast, receive } of this.shadowed) {
-      mesh.castShadow = cast;
-      mesh.receiveShadow = receive;
-    }
-    this.shadowed = [];
-    this.playing = 0;
-    this.setShadows(this.shadowMapWas);
-    this.sun.castShadow = false;
-  }
-
-  /**
-   * The sun where the site, date and time put it, over the model wherever it is now (walked, held or a dollhouse):
-   * its light from that way, its shadow box over the model (longer when the sun is low), the sky and fill to suit.
-   */
-  private updateSun(): void {
-    const p = sunPosition(this.site, this.when);
-    const look = lightFor(p.elevation);
-    const d = sunDirection(p.azimuth, Math.max(p.elevation, 0.5), this.site.north);
-    this.zup.updateWorldMatrix(true, false);
-    const box = this.modelBox.isEmpty() ? new THREE.Box3(new THREE.Vector3(-5000, -5000, 0), new THREE.Vector3(5000, 5000, 3000)) : this.modelBox;
-    const centre = this.zup.localToWorld(box.getCenter(new THREE.Vector3()));
-    const scale = new THREE.Vector3().setFromMatrixScale(this.zup.matrixWorld).x;
-    const r = Math.max(0.5, (box.getSize(new THREE.Vector3()).length() / 2) * scale);
-    const dir = new THREE.Vector3(...d).transformDirection(this.zup.matrixWorld);
-    // A low sun throws long shadows: the box reaches further (up to three times the model's size).
-    const reach = r * (1 + Math.min(2, 1 / Math.tan(Math.max(p.elevation, 5) * (Math.PI / 180)) / 2));
-    const dist = r * 2 + 1;
-    this.sun.position.copy(centre).addScaledVector(dir, dist);
-    this.sun.target.position.copy(centre);
-    const cam = this.sun.shadow.camera;
-    if (cam.right !== reach || cam.far !== dist + reach) {
-      cam.left = -reach;
-      cam.right = reach;
-      cam.top = reach;
-      cam.bottom = -reach;
-      cam.near = Math.max(0.05, dist - reach);
-      cam.far = dist + reach;
-      cam.updateProjectionMatrix();
-    }
-    this.sun.intensity = look.sun;
-    this.sun.color.setHex(look.sunColor);
-    this.sun.visible = look.sun > 0;
-    this.ambient.intensity = look.ambient;
-    this.back.intensity = look.back;
-    const sky = this.host.scene.background;
-    if (sky instanceof THREE.Color) sky.setHex(look.sky);
-  }
-
-  /** The sun moved to another time (a menu button): said, and the menu redrawn. */
-  private sunTo(t: SunTime, quiet = false): void {
-    this.when = t;
-    if (!quiet) this.say(sunTimeText(t));
-  }
-
   // ------------------------------------------------------------------ menu
 
   private layoutMenu(): void {
     const n = this.host.notes();
-    const b = (id: string, label: string, x: number, y: number, w: number, on?: boolean, color?: string) => ({ id, label, x, y, w, h: 0.1, ...(on ? { on } : {}), ...(color ? { color } : {}) });
+    const b = btn;
     const row = (y: number) => y;
-    if (this.page === "keys" && this.typing) {
-      const t = this.typing;
-      const upperNext = (!t.text.trim() || /[.!?]\s$/.test(t.text)) !== t.shift;
-      this.menu.title = "Note on the pin";
-      this.menu.field = t.text;
-      const k = (id: string, label: string, x: number, y: number, w: number, on?: boolean) => ({ ...b(id, label, x, y, w, on), h: 0.1 });
-      const rows = ["1234567890", "qwertyuiop", "asdfghjkl'", "zxcvbnm,.?"];
-      this.menu.buttons = [
-        ...rows.flatMap((r, j) => [...r].map((ch, i) => k(`key:${ch}`, upperNext ? ch.toUpperCase() : ch, 0.035 + i * 0.094, 0.24 + j * 0.118, 0.086))),
-        k("key:shift", "⇧ Shift", 0.035, 0.715, 0.17, t.shift),
-        k("key:space", "Space", 0.215, 0.715, 0.36),
-        k("key:back", "⌫", 0.585, 0.715, 0.12),
-        k("key:clear", "Clear", 0.715, 0.715, 0.12),
-        k("key:done", "Done", 0.845, 0.715, 0.12, true),
-      ];
-      this.menu.lines = [`${t.text.length} / ${NOTE_MAX} · point and pull the trigger · X or Done when finished`];
+    const show = (pg: MenuPage) => {
+      this.menu.title = pg.title;
+      this.menu.field = pg.field;
+      this.menu.buttons = pg.buttons;
+      this.menu.lines = pg.lines;
       this.menu.draw();
-      return;
-    }
+    };
+    if (this.page === "keys" && this.typing) return show(keysPage(this.typing));
     this.menu.field = null;
     if (this.inspecting) {
       const s = this.heldPose().scale;
@@ -1888,76 +1736,17 @@ export class XrWalk {
       return;
     }
     if (this.page === "show") {
-      const names = this.showList();
-      const per = 12;
-      const pages = Math.max(1, Math.ceil(names.length / per));
-      this.showPage = Math.min(this.showPage, pages - 1);
-      const shown = names.slice(this.showPage * per, this.showPage * per + per);
-      this.menu.title = `Show / hide (${names.length - [...this.hiddenGroups].filter((n) => names.includes(n)).length} of ${names.length} shown)`;
-      this.menu.buttons = [
-        ...shown.map((n, i) => ({ ...b(`show:${n}`, `${this.hiddenGroups.has(n) ? "○" : "●"} ${niceName(n)}`.slice(0, 30), 0.035 + (i % 2) * 0.475, 0.13 + Math.floor(i / 2) * 0.088, 0.455, !this.hiddenGroups.has(n)), h: 0.078 })),
-        b("show:prev", "◀", 0.035, 0.68, 0.1),
-        b("show:next", `▶ ${this.showPage + 1}/${pages}`, 0.145, 0.68, 0.16),
-        b("show:all", "Show all", 0.32, 0.68, 0.2),
-        b("roof", this.roofOff ? "Cut above: on" : "Cut above: off", 0.535, 0.68, 0.24, this.roofOff),
-        b("show:back", "Back", 0.79, 0.68, 0.175),
-      ];
-      this.menu.lines = ["Click to hide or show · B cuts away above head height"];
-      this.menu.draw();
-      return;
+      const pg = showPage(this.showList(), this.hiddenGroups, this.showPage, this.roofOff, niceName);
+      this.showPage = pg.page;
+      return show(pg);
     }
     if (this.page === "camera") {
       const c = this.cam;
-      const w = 0.22;
-      const x = (i: number) => 0.035 + i * 0.235;
-      this.menu.title = `Camera · ${lensText(c.focal, c.shape, c.level)}`;
-      this.menu.buttons = [
-        ...LENSES.map((f, i) => b(`camera:lens:${f}`, `${f} mm${f === 16 ? " wide" : f === 50 ? " close" : ""}`, x(i), 0.14, w, Math.round(c.focal) === f)),
-        ...(Object.keys(SHAPES) as Shape[]).map((k, i) => b(`camera:shape:${k}`, SHAPES[k].label, x(i), 0.27, w, c.shape === k)),
-        ...(["free", "level", "upright"] as Level[]).map((l, i) => b(`camera:level:${l}`, LEVEL_WORDS[l], 0.035 + i * 0.315, 0.4, 0.3, c.level === l)),
-        b("camera:notes", c.notes ? "Pins and measures: in the photo" : "Pins and measures: left out", 0.035, 0.53, 0.455, c.notes),
-        b("camera:grid", c.grid ? "Grid on the screen: on" : "Grid on the screen: off", 0.51, 0.53, 0.455, c.grid),
-        b("camera:menu", "◀ Menu", x(0), 0.66, w),
-        b("sun", `Sun · ${sunTimeText(this.when).split(" ").pop()}`, x(1), 0.66, w, this.playing !== 0),
-        b("camera:away", "Put camera away", x(2), 0.66, w),
-      ];
-      this.menu.lines = [
-        `${this.photosTaken} photo${this.photosTaken === 1 ? "" : "s"} this visit · right trigger takes one · right stick up and down zooms (${FOCAL_MIN}–${FOCAL_MAX} mm)`,
-        c.level === "upright" ? "Upright: the camera stays level and the frame shifts, so walls stay straight up" : "Kept in this browser: open Photos at the desk to download or share them",
-      ];
-      this.menu.draw();
-      return;
+      return show(cameraPage({ focal: c.focal, shape: c.shape, level: c.level, notes: c.notes, grid: c.grid, photos: this.photosTaken, when: this.light.when, playing: this.light.playing }));
     }
     if (this.page === "sun") {
-      const w = 0.22;
-      const x = (i: number) => 0.035 + i * 0.235;
-      const rs = sunriseSunset(this.site, this.when);
-      this.menu.title = "Sun and shadows";
-      this.menu.buttons = [
-        b("sun:month-", "◀ Month", x(0), 0.14, w),
-        b("sun:month+", "Month ▶", x(1), 0.14, w),
-        b("sun:week-", "◀ Week", x(2), 0.14, w),
-        b("sun:week+", "Week ▶", x(3), 0.14, w),
-        b("sun:hour-", "−1 hour", x(0), 0.27, w),
-        b("sun:min-", "−15 min", x(1), 0.27, w),
-        b("sun:min+", "+15 min", x(2), 0.27, w),
-        b("sun:hour+", "+1 hour", x(3), 0.27, w),
-        b("sun:summer", "Midsummer", x(0), 0.4, w),
-        b("sun:winter", "Midwinter", x(1), 0.4, w),
-        b("sun:equinox", "Equinox", x(2), 0.4, w),
-        b("sun:now", "Now", x(3), 0.4, w),
-        b("sun:rise", "Sunrise", x(0), 0.53, w, false),
-        b("sun:set", "Sunset", x(1), 0.53, w, false),
-        b("sun:play", this.playing ? "Stop the day" : "Play the day", x(2), 0.53, w, this.playing !== 0),
-        b("sun:shadows", this.shadows ? "Shadows: on" : "Shadows: off", x(3), 0.53, w, this.shadows),
-        b("sun:ao", this.ao.failure ? "Soft shading: n/a" : this.ao.on ? "Soft shading: on" : "Soft shading: off", x(0), 0.66, w, this.ao.on && !this.ao.failure),
-        b("sun:back", "Back", x(3), 0.66, w),
-      ];
-      if (!rs) this.menu.buttons = this.menu.buttons.filter((x) => x.id !== "sun:rise" && x.id !== "sun:set");
-      this.menu.lines = sunLines(this.site, this.siteGuessed, this.when);
-      if (this.ao.failure) this.menu.lines = [...this.menu.lines, `Soft shading failed here: ${this.ao.failure.slice(0, 70)}`];
-      this.menu.draw();
-      return;
+      const l = this.light;
+      return show(sunPage({ site: l.site, siteGuessed: l.siteGuessed, when: l.when, playing: l.playing, shadows: l.shadows, ao: { on: this.ao.on, failure: this.ao.failure } }));
     }
     const tools: [VrTool, string][] = [["teleport", "Teleport"], ["measure", "Measure"], ["pin", "Pin"], ["move", "Move"], ["camera", "Camera"]];
     const tags = PIN_TAGS;
@@ -1971,7 +1760,7 @@ export class XrWalk {
       this.host.canInspect?.() ? b("inspect", "Hold it", 0.665, row(0.53), 0.3) : b("dollhouse", this.dollhouse ? "Full size" : "Dollhouse", 0.665, row(0.53), 0.3, !!this.dollhouse),
       b("nextPin", `Next pin (${n.pins.length + this.pins.length})`, 0.035, row(0.66), 0.22),
       b("undo", "Undo", 0.27, row(0.66), 0.22),
-      b("sun", `Sun · ${sunTimeText(this.when).split(" ").pop()}`, 0.505, row(0.66), 0.22, this.playing !== 0),
+      b("sun", sunButtonLabel(this.light.when), 0.505, row(0.66), 0.22, this.light.playing !== 0),
       b("exit", "Leave VR", 0.74, row(0.66), 0.225, false),
     ];
     const moved = [...this.placed.values()].filter((p) => Math.hypot(...p.move) > 0.5 || p.turn).length;
@@ -2125,7 +1914,7 @@ export class XrWalk {
     try {
       const shot = await this.cam.shoot(this.host.renderer, this.host.scene, this.photoHides());
       const blob = await pixelsToJpeg(shot.pixels, shot.width, shot.height);
-      const caption = `${lensText(this.cam.focal, this.cam.shape, this.cam.level)} · sun ${sunTimeText(this.when)}`;
+      const caption = `${lensText(this.cam.focal, this.cam.shape, this.cam.level)} · sun ${sunTimeText(this.light.when)}`;
       await savePhoto({ project: this.host.project?.() ?? "Cocaide", taken: new Date().toISOString(), width: shot.width, height: shot.height, from: "vr", caption, blob });
       this.photosTaken++;
       this.lastPhoto = { width: shot.width, height: shot.height, caption, bytes: blob.size };
@@ -2142,35 +1931,8 @@ export class XrWalk {
 
   /** A button of the Sun page. */
   private sunPick(what: string): void {
-    const t = this.when;
-    const step: Record<string, { minutes?: number; months?: number; days?: number }> = {
-      "month-": { months: -1 },
-      "month+": { months: 1 },
-      "week-": { days: -7 },
-      "week+": { days: 7 },
-      "hour-": { minutes: -60 },
-      "hour+": { minutes: 60 },
-      "min-": { minutes: -15 },
-      "min+": { minutes: 15 },
-    };
-    if (step[what]) return this.sunTo(shiftTime(t, step[what]));
-    if (what === "summer" || what === "winter" || what === "equinox") return this.sunTo({ ...t, ...keyDate(t.year, this.site.latitude, what) });
-    if (what === "now") return this.sunTo(startTime(null, new Date(), this.site.utcOffset));
-    if (what === "rise" || what === "set") {
-      const rs = sunriseSunset(this.site, t);
-      if (rs) this.sunTo({ ...t, minutes: Math.round(what === "rise" ? rs.rise + 10 : rs.set - 10) });
-      return;
-    }
-    if (what === "play") {
-      // An hour of sun every two seconds.
-      this.playing = this.playing ? 0 : 30;
-      this.say(this.playing ? "Playing the day: an hour every two seconds" : `Stopped at ${sunTimeText(this.when)}`);
-      return;
-    }
-    if (what === "shadows") {
-      this.setShadows(!this.shadows);
-      this.say(this.shadows ? "Shadows on" : "Shadows off (lighter on the headset)");
-    }
+    const said = this.light.pick(what);
+    if (said) this.say(said);
     if (what === "ao" && this.ao.failure) this.say("Soft shading can't run on this headset");
     else if (what === "ao") {
       this.ao.setOn(!this.ao.on);
@@ -2234,66 +1996,10 @@ export class XrWalk {
   private buildDraw(): void {
     this.dropDraw();
     const m = this.host.mesh();
-    const src = m?.geometry.index;
-    if (!m || !src || !Array.isArray(m.material) || m.material.length < 2 || !m.parent) return;
-    const g = m.geometry;
-    // One material for each look (colour, finish, opacity, shown or not, texture and sides: a .glb model's textured
-    // white is not the house's plain white): the first of the mesh's with it.
-    const keys = new Map<string, number>();
-    const looks: THREE.Material[] = [];
-    const slot = m.material.map((mt) => {
-      const s = mt as THREE.MeshStandardMaterial;
-      const k = [s.color?.getHex(), s.metalness, s.roughness, s.opacity, s.transparent, s.visible, !!s.envMap, s.map?.uuid ?? "", s.side].join("|");
-      let i = keys.get(k);
-      if (i === undefined) {
-        i = looks.length;
-        keys.set(k, i);
-        looks.push(mt);
-      }
-      return i;
-    });
-    const lists: number[][] = looks.map(() => []);
-    for (const gr of g.groups) for (let t = gr.start / 3; t < (gr.start + gr.count) / 3; t++) lists[slot[gr.materialIndex ?? 0]].push(t);
-    const from = src.array;
-    const at = new Int32Array(from.length / 3).fill(-1);
-    const index = new Uint32Array(from.length);
-    const copy = new THREE.BufferGeometry();
-    copy.setAttribute("position", g.getAttribute("position"));
-    copy.setAttribute("normal", g.getAttribute("normal"));
-    // A mesh part's texture coordinates (src/mesh/meshPart.ts).
-    const uv = g.getAttribute("uv");
-    if (uv) copy.setAttribute("uv", uv);
-    let n = 0;
-    lists.forEach((list, k) => {
-      const first = n;
-      for (const t of list) {
-        at[t] = n;
-        index[n * 3] = from[t * 3];
-        index[n * 3 + 1] = from[t * 3 + 1];
-        index[n * 3 + 2] = from[t * 3 + 2];
-        n++;
-      }
-      if (n > first) copy.addGroup(first * 3, (n - first) * 3, k);
-    });
-    const built = index.slice(0, n * 3);
-    copy.setIndex(new THREE.BufferAttribute(built.slice(), 1));
-    const mesh = new THREE.Mesh(copy, looks);
-    mesh.name = "vr-draw";
-    mesh.raycast = () => {};
-    mesh.frustumCulled = false;
-    mesh.position.copy(m.position);
-    mesh.quaternion.copy(m.quaternion);
-    mesh.scale.copy(m.scale);
-    m.parent.add(mesh);
-    m.visible = false;
-    this.draw = { from: m, mesh, at, index: built };
+    this.draw = m ? makeDrawCopy(m) : null;
   }
   private dropDraw(): void {
-    const d = this.draw;
-    if (!d) return;
-    d.mesh.removeFromParent();
-    d.mesh.geometry.dispose();
-    d.from.visible = true;
+    if (this.draw) dropDrawCopy(this.draw);
     this.draw = null;
   }
   /** Faces hidden (what is being carried) from the model and from what VR draws of it; null shows them all again. */
@@ -2314,23 +2020,7 @@ export class XrWalk {
     this.markHidden(faces);
     this.host.hideFaces(faces);
     this.ao.dirty();
-    const d = this.draw;
-    if (!d) return;
-    const idx = d.index.slice();
-    if (faces) {
-      const ranges = this.host.view()?.mesh?.faceRanges ?? [];
-      for (const f of faces) {
-        const r = ranges[f];
-        if (!r) continue;
-        for (let t = r.start / 3; t < (r.start + r.count) / 3; t++) {
-          const k = d.at[t];
-          if (k < 0) continue;
-          idx[k * 3 + 1] = idx[k * 3];
-          idx[k * 3 + 2] = idx[k * 3];
-        }
-      }
-    }
-    d.mesh.geometry.setIndex(new THREE.BufferAttribute(idx, 1));
+    if (this.draw) hideInCopy(this.draw, faces, this.host.view()?.mesh?.faceRanges ?? []);
   }
 
   private frame(): void {
@@ -2339,15 +2029,14 @@ export class XrWalk {
     const t = performance.now();
     const dt = Math.max(0, Math.min(0.1, (t - this.last) / 1000));
     this.last = t;
-    if (this.playing) {
-      this.when = shiftTime(this.when, { minutes: this.playing * dt });
+    if (this.light.step(dt)) {
       // The Sun page's clock kept up a few times a second, not every frame (each redraw sends the panel to the GPU).
       if (this.menuOpen && this.page === "sun" && t - this.sunDrawn > 200) {
         this.sunDrawn = t;
         this.layoutMenu();
       }
     }
-    this.updateSun();
+    this.light.update(this.zup, this.host.scene);
     const am = this.host.mesh();
     if (am) this.ao.update(am.matrixWorld, this.inspecting ? null : this.aoGround);
     // The model rebuilt while in VR: draw the new one (sorted again); shown again by the desktop's display style: hide it.
@@ -2358,7 +2047,7 @@ export class XrWalk {
     if (this.draw && m !== this.draw.from) {
       this.buildDraw();
       this.applyHidden();
-      this.markShadows(this.host.model);
+      this.light.mark(this.host.model, [this.ground, ...this.floor.children]);
       this.ao.dirty();
     } else if (this.draw?.from.visible) this.draw.from.visible = false;
     this.solid.hold(m, !this.draw);
@@ -2676,30 +2365,7 @@ export class XrWalk {
         roll: Math.round(((Math.asin(Math.max(-1, Math.min(1, new THREE.Vector3(1, 0, 0).applyQuaternion(this.cam.lens.quaternion).y))) * 180) / Math.PI) * 10) / 10,
         shift: this.cam.lens.view?.enabled ? Math.round((-this.cam.lens.view.offsetY / (this.cam.lens.view.fullHeight / 2)) * 1000) / 1000 : 0,
       },
-      sun: (() => {
-        const p = sunPosition(this.site, this.when);
-        // The way the light comes from, in model axes (Z up), from where the light and its target are.
-        const inv = new THREE.Matrix4().copy(this.zup.matrixWorld).invert();
-        const from = this.sun.position.clone().applyMatrix4(inv).sub(this.sun.target.position.clone().applyMatrix4(inv)).normalize();
-        return {
-          when: sunTimeText(this.when),
-          site: this.site,
-          guessed: this.siteGuessed,
-          azimuth: Math.round(p.azimuth * 10) / 10,
-          elevation: Math.round(p.elevation * 10) / 10,
-          from: from.toArray().map((v) => Math.round(v * 1000) / 1000),
-          shadows: this.shadows,
-          shadowMap: this.host.renderer.shadowMap.enabled,
-          /** The shadow map has been drawn (the sun cast shadows in a frame). */
-          drawnShadow: !!this.sun.shadow.map,
-          casting: this.shadowed.filter((x) => x.mesh.castShadow).length,
-          on: this.sun.visible,
-          intensity: Math.round(this.sun.intensity * 100) / 100,
-          sky: (this.host.scene.background as THREE.Color | null)?.getHex?.() ?? null,
-          playing: this.playing,
-          lines: this.page === "sun" && this.menuOpen ? this.menu.lines : [],
-        };
-      })(),
+      sun: { ...this.light.state(this.zup, this.host.scene), lines: this.page === "sun" && this.menuOpen ? this.menu.lines : [] },
       held: (() => {
         const p = this.heldPose();
         const c = this.heldCentre();
